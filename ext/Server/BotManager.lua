@@ -12,6 +12,8 @@ local m_BotCreator = require('BotCreator')
 local m_ServerRaycasts = require('ServerRaycasts')
 ---@type Logger
 local m_Logger = Logger("BotManager", Debug.Server.BOT)
+---@type PluginManager
+local m_PluginManager = require('PluginManager')
 
 -- A medic in a fight leaves it for a mate down only this close (metres): farther, a third to almost half of them died
 -- on the way (bodies within 5 m: a fifth to a quarter, medics that weren't fighting: 10-15 %). The probability is
@@ -217,6 +219,8 @@ function BotManager:OnUpdateManagerUpdate(p_DeltaTime, p_UpdatePass)
 		return
 	end
 
+	-- Plugin hook: Allow plugins to perform pre-update logic
+	m_PluginManager:Notify("OnBotManagerPreUpdate", p_DeltaTime, self._Bots, s_BotCount)
 
 	local s_Profile = self._ProfileStats
 	local s_SectionStart = s_Profile and SharedUtils:GetTimeNS()

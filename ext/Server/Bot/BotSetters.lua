@@ -1,5 +1,7 @@
 ---@type NodeCollection
 local m_NodeCollection = require('NodeCollection')
+---@type PluginManager
+local m_PluginManager = require('PluginManager')
 
 ---@param p_State any
 function Bot:SetState(p_State)
@@ -24,6 +26,15 @@ end
 ---@param p_CurrentWayPoint any To-do: add emmylua type
 ---@param p_InverseDirection boolean
 function Bot:SetVarsWay(p_Player, p_UseRandomWay, p_PathIndex, p_CurrentWayPoint, p_InverseDirection)
+	-- Plugin hook: Allow plugins to override path/objective assignment
+	-- Hook should return: table with {pathIndex, currentWayPoint, invertDirection} or nil to use defaults
+	local s_PluginPath = m_PluginManager:CallHook("Bot:GetPath", self, p_Player, p_UseRandomWay)
+	if s_PluginPath ~= nil and type(s_PluginPath) == "table" then
+		p_PathIndex = s_PluginPath.pathIndex or p_PathIndex
+		p_CurrentWayPoint = s_PluginPath.currentWayPoint or p_CurrentWayPoint
+		p_InverseDirection = s_PluginPath.invertDirection or p_InverseDirection
+	end
+
 	if p_UseRandomWay then
 		self._SpawnMode = BotSpawnModes.RespawnRandomPath
 		self._TargetPlayer = nil
@@ -40,6 +51,9 @@ function Bot:SetVarsWay(p_Player, p_UseRandomWay, p_PathIndex, p_CurrentWayPoint
 	self._PathIndex = p_PathIndex
 	self._CurrentWayPoint = p_CurrentWayPoint
 	self._InvertPathDirection = p_InverseDirection
+
+	-- Plugin hook: Notify plugins after path is set
+	m_PluginManager:Notify("OnBotPathSet", self, p_PathIndex, p_CurrentWayPoint, p_InverseDirection)
 end
 
 ---@param p_MoveMode BotMoveModes|integer

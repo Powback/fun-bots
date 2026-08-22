@@ -16,6 +16,8 @@ local m_SpawnPoints = require('SpawnPoints')
 local m_DebugBridge = require('Debug/DebugBridge')
 ---@type Logger
 local m_Logger = Logger("GameDirector", Debug.Server.GAMEDIRECTOR)
+---@type PluginManager
+local m_PluginManager = require('PluginManager')
 
 -- Coordinates of the nodes as plain numbers, per path: { Position, x, y, z, Position, x, y, z, ... }.
 -- Reading x, y and z of a Vec3 costs ~0.4 µs each, too much for searches over all nodes of a map (50000 on big maps).
@@ -171,7 +173,8 @@ function GameDirector:OnLevelLoaded()
 		self.m_GunshipObjectiveName = self:GetGunshipObjectiveName(Globals.LevelName, Globals.GameMode)
 	end
 
-
+	-- Plugin hook: Notify plugins when level is loaded
+	m_PluginManager:OnLevelLoaded(Globals.LevelName, Globals.GameMode)
 
 	for i = 0, Globals.NrOfTeams do
 		self.m_SpawnableVehicles[i] = {}
@@ -200,6 +203,8 @@ function GameDirector:OnLoadFinished()
 end
 
 function GameDirector:OnLevelDestroy()
+	-- Plugin hook: Notify plugins when level is destroyed
+	m_PluginManager:OnLevelDestroy()
 	self:RegisterVars()
 	s_NodeCoords = {}
 end
