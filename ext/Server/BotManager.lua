@@ -10,6 +10,8 @@ local m_Vehicles = require("Vehicles")
 local m_BotCreator = require('BotCreator')
 ---@type Logger
 local m_Logger = Logger("BotManager", Debug.Server.BOT)
+---@type PluginManager
+local m_PluginManager = require('PluginManager')
 
 function BotManager:__init()
 	self:RegisterVars()
@@ -138,6 +140,8 @@ function BotManager:OnUpdateManagerUpdate(p_DeltaTime, p_UpdatePass)
 		return
 	end
 
+	-- Plugin hook: Allow plugins to perform pre-update logic
+	m_PluginManager:Notify("OnBotManagerPreUpdate", p_DeltaTime, self._Bots, s_BotCount)
 
 	self:UpdateBotsInBatches(self._Bots, s_BotCount, self._L1Counter, self._RatioL0L2, "Update", self._L2CycleTime)
 

@@ -10,6 +10,8 @@ local m_Utilities = require('__shared/Utilities')
 local m_Vehicles = require("Vehicles")
 ---@type Logger
 local m_Logger = Logger("GameDirector", Debug.Server.GAMEDIRECTOR)
+---@type PluginManager
+local m_PluginManager = require('PluginManager')
 
 function GameDirector:__init()
 	self:RegisterVars()
@@ -63,7 +65,8 @@ function GameDirector:OnLevelLoaded()
 		self.m_GunshipObjectiveName = self:GetGunshipObjectiveName(Globals.LevelName, Globals.GameMode)
 	end
 
-
+	-- Plugin hook: Notify plugins when level is loaded
+	m_PluginManager:OnLevelLoaded(Globals.LevelName, Globals.GameMode)
 
 	for i = 0, Globals.NrOfTeams do
 		self.m_SpawnableVehicles[i] = {}
@@ -86,6 +89,8 @@ function GameDirector:OnLoadFinished()
 end
 
 function GameDirector:OnLevelDestroy()
+	-- Plugin hook: Notify plugins when level is destroyed
+	m_PluginManager:OnLevelDestroy()
 	self:RegisterVars()
 end
 
@@ -1295,6 +1300,13 @@ end
 ---@return boolean|nil
 ---@return ControllableEntity|nil
 function GameDirector:GetSpawnPath(p_TeamId, p_SquadId, p_OnlyBase)
+	-- Plugin hook: Allow plugins to override spawn path selection
+	-- Hook should return: wayIndex, pointIndex, invert, vehicle or nil to use default behavior
+	local s_PluginResult = m_PluginManager:CallHook("GameDirector:GetSpawnPath", p_TeamId, p_SquadId, p_OnlyBase)
+	if s_PluginResult ~= nil and type(s_PluginResult) == "table" then
+		return s_PluginResult.wayIndex, s_PluginResult.pointIndex, s_PluginResult.invert, s_PluginResult.vehicle
+	end
+
 	-- Check squadmates
 	local squadPlayers = PlayerManager:GetPlayersBySquad(p_TeamId, p_SquadId)
 	local teamPlayers = PlayerManager:GetPlayersByTeam(p_TeamId)

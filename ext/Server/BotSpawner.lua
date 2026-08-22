@@ -17,6 +17,8 @@ local m_Utilities = require('__shared/Utilities')
 ---@type Logger
 local m_Logger = Logger("BotSpawner", Debug.Server.BOT)
 local m_Vehicles = require('Vehicles')
+---@type PluginManager
+local m_PluginManager = require('PluginManager')
 
 function BotSpawner:__init()
 	self:RegisterVars()
@@ -712,6 +714,8 @@ end
 ---@return Bot|nil
 function BotSpawner:GetBot(p_ExistingBot, p_Name, p_TeamId, p_SquadId)
 	if p_ExistingBot ~= nil then
+		-- Plugin hook: Notify plugins when an existing bot is respawning
+		m_PluginManager:Notify("OnBotRespawn", p_ExistingBot)
 		return p_ExistingBot
 	else
 		local s_Bot = m_BotManager:CreateBot(p_Name, p_TeamId, p_SquadId)
@@ -724,6 +728,9 @@ function BotSpawner:GetBot(p_ExistingBot, p_Name, p_TeamId, p_SquadId)
 		if (TeamSquadManager:GetSquadPlayerCount(p_TeamId, p_SquadId) == 1) then
 			s_Bot.m_Player:SetSquadLeader(true, false)
 		end
+
+		-- Plugin hook: Notify plugins when a new bot is created
+		m_PluginManager:Notify("OnBotCreated", s_Bot)
 
 		return s_Bot
 	end
@@ -1308,11 +1315,7 @@ function BotSpawner:_SpawnSingleWayBot(p_Player, p_UseRandomWay, p_ActiveWayInde
 		end
 	end
 
-	-- only new bot, if no respawn
-	if not s_IsRespawn or not p_ExistingBot then
-		s_Name = m_BotCreator:GetNextBotName(self:_GetSpawnBotKit(s_TeamId), s_TeamId)
-	end
-
+	-- Determine squad first (moved up for plugin kit selection based on squad)
 	local s_SquadId = self:_GetSquadToJoin(s_TeamId)
 
 	if s_IsRespawn and p_ExistingBot then
@@ -1321,6 +1324,11 @@ function BotSpawner:_SpawnSingleWayBot(p_Player, p_UseRandomWay, p_ActiveWayInde
 		else
 			s_SquadId = p_ExistingBot.m_Player.squadId
 		end
+	end
+
+	-- only new bot, if no respawn
+	if not s_IsRespawn or not p_ExistingBot then
+		s_Name = m_BotCreator:GetNextBotName(self:_GetSpawnBotKit(s_TeamId, s_SquadId), s_TeamId)
 	end
 
 	local s_InverseDirection = nil
@@ -1607,6 +1615,19 @@ end
 ---@return boolean|nil
 ---@return ControllableEntity|nil
 function BotSpawner:_GetSpawnPoint(p_TeamId, p_SquadId)
+	-- Plugin hook: Allow plugins to override spawn point selection
+	-- Hook should return: spawnData table with {targetNode, invertDirection, vehicleToSpawnIn}
+	-- Or return a string like "SpawnAtVehicle", "SpawnAtMobileVehicle", etc.
+	-- Or return nil to use default behavior
+	local s_PluginSpawn = m_PluginManager:CallHook("BotSpawner:GetSpawnPoint", p_TeamId, p_SquadId)
+	if s_PluginSpawn ~= nil then
+		if type(s_PluginSpawn) == "string" then
+			return s_PluginSpawn
+		elseif type(s_PluginSpawn) == "table" then
+			return s_PluginSpawn.targetNode, s_PluginSpawn.invertDirection, s_PluginSpawn.vehicleToSpawnIn
+		end
+	end
+
 	local s_ActiveWayIndex = 0
 	local s_IndexOnPath = 0
 
@@ -1762,6 +1783,13 @@ end
 ---@param p_TeamId TeamId|integer
 ---@return SquadId|integer
 function BotSpawner:_GetSquadToJoin(p_TeamId)
+	-- Plugin hook: Allow plugins to override squad selection
+	-- Hook should return: SquadId or nil to use default behavior
+	local s_PluginSquad = m_PluginManager:CallHook("BotSpawner:GetSquadToJoin", p_TeamId)
+	if s_PluginSquad ~= nil then
+		return s_PluginSquad
+	end
+
 	if Globals.IsSdm or Globals.IsSquadRush then
 		return SquadId.Squad1
 	else
@@ -2122,8 +2150,16 @@ function BotSpawner:_GetCustomization(p_Bot, p_Kit)
 end
 
 ---@param p_TeamId TeamId|integer
+---@param p_SquadId SquadId|integer|nil
 ---@return BotKits|integer
-function BotSpawner:_GetSpawnBotKit(p_TeamId)
+function BotSpawner:_GetSpawnBotKit(p_TeamId, p_SquadId)
+	-- Plugin hook: Allow plugins to override kit selection
+	-- Hook should return: BotKits enum value or nil to use default behavior
+	local s_PluginKit = m_PluginManager:CallHook("BotSpawner:GetBotKit", p_TeamId, p_SquadId)
+	if s_PluginKit ~= nil then
+		return s_PluginKit
+	end
+
 	-- check for overwritten bot-kit
 	if Config.BotKit ~= BotKits.RANDOM_KIT then
 		return Config.BotKit
