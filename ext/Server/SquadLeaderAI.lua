@@ -38,6 +38,7 @@ local HURT_BELOW = 45          -- HP: a mate below this gets the medic
 local REVIVE_WAIT = 4.0        -- seconds a bot lies down before a medic goes (RM: a human would call)
 local AMMO_LOW_MAGS = 1        -- spare magazines below which a rifleman resupplies the mate
 local REPLAN_MEMBERS = 15.0    -- seconds between re-placing members at the objective
+local STUCK_SECONDS = 8.0      -- a leader without a metre of progress for this long gives its connection up
 
 local KIT_ROLES = { 'Medic', 'AutomaticRifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
 
@@ -406,8 +407,26 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 			end
 			return
 		end
-		-- the leader walks; re-route every 20 s or when it stopped
-		if p_State.MovedAt == nil or p_Now - p_State.MovedAt > 20.0 or (s_Leader._RemoteWalk ~= nil and #s_Leader._FollowWayPoints == 0) then
+		-- The leader walks. Stuck (no metre of progress in STUCK_SECONDS): the connection it is on is given
+		-- up for everyone (NavDynamic probes it: geometry -> removed and learned) and it is routed around.
+		-- Otherwise re-route every 20 s or when its points ran out.
+		local s_Stuck = false
+		if p_State.Anchor == nil or s_LeaderPos:Distance(p_State.Anchor) >= 1.0 then
+			p_State.Anchor, p_State.AnchorAt = s_LeaderPos:Clone(), p_Now
+		elseif p_Now - p_State.AnchorAt > STUCK_SECONDS then
+			s_Stuck = true
+			p_State.AnchorAt = p_Now
+			local s_Next = s_Leader._FollowWayPoints and s_Leader._FollowWayPoints[1]
+			if s_Next ~= nil and s_Next.EdgeFrom ~= nil and s_Next.EdgeTo ~= nil and g_CommanderExecutor ~= nil then
+				local s_Mesh = require('NavZones'):GetMesh()
+				if s_Mesh ~= nil then
+					require('NavZones'):BlockEdge(s_Mesh, s_Next.EdgeFrom, s_Next.EdgeTo)
+					if g_NavDynamic ~= nil then g_NavDynamic:ReportStuck(s_Next.EdgeFrom, s_Next.EdgeTo) end
+				end
+			end
+			m_Logger:Write(string.format('squad %d/%d: %s stuck, rerouting', p_State.Team, p_State.Squad, s_Leader.m_Player.name))
+		end
+		if s_Stuck or p_State.MovedAt == nil or p_Now - p_State.MovedAt > 20.0 or (s_Leader._RemoteWalk ~= nil and #s_Leader._FollowWayPoints == 0) then
 			p_State.MovedAt = p_Now
 			if not _Walk(s_Leader, 'move', s_Target) then
 				_Report(p_State, 'failed', 'no route for the squad leader')
