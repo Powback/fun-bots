@@ -746,6 +746,13 @@ function Bot:_ObstacleHandling(p_Velocity, p_DistanceSquared, p_HeightDistance, 
 
 		if self._ObstacleSequenceTimer == 0 then -- Step 0
 			local s_P = Vec2(p_PlayerPos.x, p_PlayerPos.z)
+			-- On the last leg of a remote walk (and often while tracing a leader's crumbs) there is no next
+			-- point. The sequence used to error out here every tick (a nil index); it is skipped instead,
+			-- which is what the error amounted to, without the log spam.
+			if self._NextTargetPoint == nil then
+				self._ObstacleRetryCounter = 10
+				goto skip
+			end
 			local s_A = Vec2(self._TargetPoint.Position.x, self._TargetPoint.Position.z)
 			local s_B = Vec2(self._NextTargetPoint.Position.x, self._NextTargetPoint.Position.z)
 			local s_Cross = (s_B.x - s_A.x) * (s_P.y - s_A.y) - (s_B.y - s_A.y) * (s_P.x - s_A.x)

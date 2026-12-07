@@ -40,7 +40,9 @@ function CommanderAI:__init()
 	self.m_Enabled = true
 	Events:Subscribe('RMCommander:RMState', self, self.OnRMState)
 	Events:Subscribe('RMCommander:Order', self, self.OnOrder)
-	Events:Subscribe('Engine:Update', self, self.OnEngineUpdate)
+	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
+		if p_Pass == UpdatePass.UpdatePass_PostFrame then p_Self:OnEngineUpdate(p_DeltaTime) end
+	end)
 	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Plan = {}; p_Self.m_State = nil end)
 end
 
@@ -196,7 +198,8 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 			local s_Back = math.min(s_Len * 0.5, FOB_BEHIND)
 			local s_X = s_Attack.x - s_Dx / s_Len * s_Back
 			local s_Z = s_Attack.z - s_Dz / s_Len * s_Back
-			self:_Assign(p_Team, l_Squad, 'fob', s_X, 0, s_Z, s_Attack.name, p_Now)
+			local s_Y = (s_Attack.y + s_Defend.y) / 2 -- the ground is found on the way (route end + raycast)
+			self:_Assign(p_Team, l_Squad, 'fob', s_X, s_Y, s_Z, s_Attack.name, p_Now)
 		elseif s_Attack ~= nil and s_Index <= s_Attackers then
 			self:_Assign(p_Team, l_Squad, 'attack', s_Attack.x, s_Attack.y, s_Attack.z, s_Attack.name, p_Now)
 		elseif s_Defend ~= nil then

@@ -34,7 +34,7 @@ local m_PluginManager = require('PluginManager')
 local UPDATE_INTERVAL = 0.25  -- seconds between progress checks
 local END_RANGE = 3.0         -- metres: a bot this close to its end point has arrived
 local SPREAD = 4.0            -- metres between bots around the target point
-local STUCK_TIME = 12.0       -- seconds without 1 m of progress: the connection is given up and the bot rerouted
+local STUCK_TIME = 8.0        -- seconds without 1 m of progress: the connection is given up and the bot rerouted
 local MAX_REROUTES = 3        -- times a bot is routed around a blocked connection before it holds where it got to
 local ORDER_TIMEOUT = 240.0   -- seconds before an order is reported with whatever arrived
 
@@ -220,7 +220,7 @@ local function _Route(p_Bot, p_End)
 						local s_Z = s_Here.z + (s_EntryPoint.Z - s_Here.z) * s_T
 						local s_Ground = _Ground(s_X, 0, s_Z)
 							or Vec3(s_X, s_Here.y + (s_EntryPoint.Y - s_Here.y) * s_T, s_Z)
-						s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = s_Ground }
+						s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = s_Ground }
 					end
 					s_From, s_To, s_ToDistance = s_Entry, s_End, s_EndDistance
 					s_BridgeNote = string.format('%d m off the mesh first', math.floor(s_Length))
@@ -239,7 +239,7 @@ local function _Route(p_Bot, p_End)
 	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
 		local s_Jump = (l_Point.Flags or 0) & NavZoneFlags.Jump ~= 0
 		s_Points[#s_Points + 1] = {
-			SpeedMode = BotMoveSpeeds.Normal, Position = l_Point.Position, ExtraMode = s_Jump and 1 or 0,
+			SpeedMode = BotMoveSpeeds.Sprint, Position = l_Point.Position, ExtraMode = s_Jump and 1 or 0,
 			EdgeFrom = s_Route[s_Leg], EdgeTo = s_Route[s_Leg + 1],
 		}
 		if l_Point.Point ~= nil then s_Leg = s_Leg + 1 end
@@ -249,7 +249,7 @@ local function _Route(p_Bot, p_End)
 	local s_Off = math.sqrt((s_Reach.x - p_End.x) ^ 2 + (s_Reach.z - p_End.z) ^ 2)
 	if s_Off <= OFF_TARGET then
 		-- the target itself is on open ground next to the mesh: finish the last metres straight
-		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = p_End }
+		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = p_End }
 		return s_Points, p_End, s_BridgeNote
 	end
 	local s_Note = string.format('closest reachable point is %d m from the target', math.floor(s_Off))
@@ -263,6 +263,7 @@ local function _Command(p_Bot, p_OrderId, p_Points)
 	p_Bot._NextTargetPoint = nil
 	p_Bot.m_Zone = nil
 	p_Bot.m_Border = nil
+	p_Bot._FollowTargetPlayer = nil -- a member following its squad leader: the order wins
 	p_Bot._RemoteWalk = { CommandId = _CommandId(p_OrderId) }
 	p_Bot._FollowWayPoints = p_Points
 	Events:Dispatch('RMCommander:UnitOrder', p_Bot.m_Player.id, p_OrderId)
@@ -306,11 +307,23 @@ end
 
 -- ─── Orders ─────────────────────────────────────────────────────────────────
 
+---Orders arrive from the bridge's Engine:Update; they are started in the bots' own update pass, where the
+---ground raycast of a route is safe (from Engine:Update the server deadlocked).
 function CommanderExecutor:OnOrder(p_Order)
-	local s_Ok, s_Error = pcall(self._Start, self, p_Order)
-	if not s_Ok then
-		m_Logger:Error('order ' .. tostring(p_Order and p_Order.id) .. ': ' .. tostring(s_Error))
-		_Status(p_Order and _Id(p_Order.id), 'failed', 'executor error: ' .. tostring(s_Error))
+	self.m_Pending = self.m_Pending or {}
+	self.m_Pending[#self.m_Pending + 1] = p_Order
+end
+
+function CommanderExecutor:_StartPending()
+	local s_Pending = self.m_Pending
+	if s_Pending == nil or #s_Pending == 0 then return end
+	self.m_Pending = {}
+	for _, l_Order in ipairs(s_Pending) do
+		local s_Ok, s_Error = pcall(self._Start, self, l_Order)
+		if not s_Ok then
+			m_Logger:Error('order ' .. tostring(l_Order and l_Order.id) .. ': ' .. tostring(s_Error))
+			_Status(l_Order and _Id(l_Order.id), 'failed', 'executor error: ' .. tostring(s_Error))
+		end
 	end
 end
 
@@ -329,6 +342,15 @@ function CommanderExecutor:_Start(p_Order)
 			g_SquadLeaderAI:SetObjective(p_Order.team, p_Order.targetId, s_Objective)
 			return _Status(s_Id, 'executing', 'squad leader has it')
 		end
+	end
+	-- a human's order: the squad leader AI lets go of that squad (a bot's squad for a single-bot order)
+	if not p_Order.auto and g_SquadLeaderAI ~= nil then
+		local s_Squad = p_Order.targetId
+		if p_Order.targetKind == 'unit' then
+			local s_Bot = m_BotManager:GetBotById(p_Order.targetId)
+			s_Squad = s_Bot and s_Bot.m_Player and s_Bot.m_Player.squadId or nil
+		end
+		if s_Squad ~= nil then g_SquadLeaderAI:Release(p_Order.team, s_Squad) end
 	end
 	local s_Bots, s_Total = _BotsFor(p_Order)
 	if #s_Bots == 0 then
@@ -420,6 +442,7 @@ end
 -- ─── Progress (PluginManager notify, every bot-manager update) ─────────────
 
 function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
+	self:_StartPending()
 	local s_Now = m_Utilities:GetTime()
 	if s_Now < self.m_NextUpdate then return end
 	self.m_NextUpdate = s_Now + UPDATE_INTERVAL

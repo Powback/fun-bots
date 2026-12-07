@@ -45,7 +45,10 @@ function SquadLeaderAI:__init()
 	self.m_Squads = {}  -- "team:squad" -> state
 	self.m_Next = 0.0
 	self.m_Results = {} -- playerId -> last logistics result
-	Events:Subscribe('Engine:Update', self, self.OnEngineUpdate)
+	-- the same pass as the bots' own update (routes raycast the ground): never from Engine:Update
+	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
+		if p_Pass == UpdatePass.UpdatePass_PostFrame then p_Self:OnEngineUpdate(p_DeltaTime) end
+	end)
 	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Squads = {} end)
 	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
 end
@@ -85,6 +88,24 @@ function SquadLeaderAI:SetObjective(p_Team, p_Squad, p_Objective)
 	end
 end
 
+---A human took the squad (an order of theirs): the squad leader AI lets go of it, its members stop
+---following the leader, and nothing is re-applied until the commander AI assigns the squad again.
+function SquadLeaderAI:Release(p_Team, p_Squad)
+	local s_State = self.m_Squads[_Key(p_Team, p_Squad)]
+	if s_State == nil then return end
+	s_State.Objective = nil
+	s_State.Phase = 'idle'
+	s_State.Care = nil
+	s_State.Placed = {}
+	for _, l_Bot in ipairs(m_BotManager:GetBots(s_State.Team)) do
+		if l_Bot.m_Player ~= nil and l_Bot.m_Player.squadId == s_State.Squad and l_Bot._FollowTargetPlayer ~= nil then
+			l_Bot._FollowTargetPlayer = nil
+			l_Bot._FollowWayPoints = {}
+		end
+	end
+	s_State.Following = {}
+end
+
 function SquadLeaderAI:GetObjective(p_Team, p_Squad)
 	local s_State = self.m_Squads[_Key(p_Team, p_Squad)]
 	return s_State and s_State.Objective or nil
@@ -121,6 +142,11 @@ end
 local function _Pos(p_Bot)
 	local s_Soldier = p_Bot.m_Player and p_Bot.m_Player.soldier
 	return s_Soldier and s_Soldier.worldTransform.trans or nil
+end
+
+---Distance on the map (the objective's height is a flag's, the squad stands on whatever floor is there).
+local function _Flat(p_A, p_B)
+	return math.sqrt((p_A.x - p_B.x) ^ 2 + (p_A.z - p_B.z) ^ 2)
 end
 
 local function _Alive(p_Bot)
@@ -228,6 +254,10 @@ function SquadLeaderAI:_Care(p_State, p_Leader, p_All, p_Alive, p_Now)
 	local s_Care = p_State.Care
 	if s_Care ~= nil then
 		local s_Carer, s_Target = s_Care.Carer, s_Care.Target
+		if not s_Care.Logged then
+			s_Care.Logged = true
+			m_Logger:Write(string.format('squad %d/%d: %s %s -> %s', p_State.Team, p_State.Squad, s_Care.What, tostring(s_Carer.m_Player.name), tostring(s_Target.m_Player.name)))
+		end
 		local s_CarerPos = _Alive(s_Carer) and _Pos(s_Carer) or nil
 		local s_TargetPos = nil
 		if s_Care.What == 'revive' then
@@ -356,7 +386,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 				if _Pos(l_Bot):Distance(s_LeaderPos) > GATHER_RANGE then s_Together = false end
 			end
 		end
-		if s_Together or p_Now - p_State.GatherSince > GATHER_WAIT or s_LeaderPos:Distance(s_Target) < ARRIVE * 3 then
+		if s_Together or p_Now - p_State.GatherSince > GATHER_WAIT or _Flat(s_LeaderPos, s_Target) < ARRIVE * 3 then
 			p_State.Phase = 'move'
 			p_State.MovedAt = nil
 		end
@@ -364,7 +394,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	end
 
 	if p_State.Phase == 'move' then
-		if s_LeaderPos:Distance(s_Target) <= ARRIVE or (s_Objective.kind == 'regroup') then
+		if _Flat(s_LeaderPos, s_Target) <= ARRIVE or (s_Objective.kind == 'regroup') then
 			p_State.Phase = 'engage'
 			p_State.Placed = {}
 			p_State.LastPlace = 0.0
@@ -420,7 +450,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 					end
 				end
 			end
-			if s_LeaderPos:Distance(s_Target) > ARRIVE * 2 then _Walk(s_Leader, 'post', s_Target) end
+			if _Flat(s_LeaderPos, s_Target) > ARRIVE * 2 then _Walk(s_Leader, 'post', s_Target) end
 		end
 		if not p_State.Done then
 			p_State.Done = true

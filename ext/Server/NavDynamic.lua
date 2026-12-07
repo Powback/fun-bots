@@ -36,13 +36,22 @@ function NavDynamic:__init()
 	self.m_Opened = 0
 	self.m_Restored = 0
 	self.m_Confirmed = 0
-	Events:Subscribe('Engine:Update', self, self.OnEngineUpdate)
+	-- Raycasts only in the pass fun-bots does its own in (UpdatePass_PostFrame): from Engine:Update the
+	-- server deadlocked (main thread waiting in the engine, 0 % CPU) minutes into a round.
+	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
+		if p_Pass == UpdatePass.UpdatePass_PostFrame then p_Self:OnEngineUpdate(p_DeltaTime) end
+	end)
 	Events:Subscribe('Level:Destroy', self, self.OnLevelDestroy)
 end
 
 function NavDynamic:OnLevelDestroy()
 	self.m_Queue, self.m_Queued, self.m_Removed, self.m_Latent = {}, {}, {}, {}
 	self.m_LatentIndex = 1
+end
+
+local function _Key(p_A, p_B)
+	if p_A > p_B then p_A, p_B = p_B, p_A end
+	return p_A .. '-' .. p_B
 end
 
 ---Called after the mesh was built (NavZones:OnLoadFinished): takes over its latent connections.
@@ -62,11 +71,52 @@ function NavDynamic:OnMeshBuilt()
 		}
 	end
 	m_Logger:Write(#self.m_Latent .. ' latent connections to watch')
+	self:_LoadLearned()
 end
 
-local function _Key(p_A, p_B)
-	if p_A > p_B then p_A, p_B = p_B, p_A end
-	return p_A .. '-' .. p_B
+---Connections found blocked by geometry are kept in mod.db (<mesh table>_blocks) and applied on the next
+---load of the mesh: a fence the bake did not know is learned once, not every round.
+function NavDynamic:_BlocksTable()
+	local s_Table = m_NavZones:GetMeshTable()
+	return s_Table and (s_Table .. '_blocks') or nil
+end
+
+function NavDynamic:_LoadLearned()
+	local s_Table = self:_BlocksTable()
+	local s_Mesh = m_NavZones:GetMesh()
+	if s_Table == nil or s_Mesh == nil or not SQL:Open() then return end
+	local s_Exists = SQL:Query("select name from sqlite_master where type='table' and name='" .. s_Table .. "'")
+	local s_Count = 0
+	if s_Exists and #s_Exists > 0 then
+		for _, l_Row in ipairs(SQL:Query('SELECT a, b FROM ' .. s_Table) or {}) do
+			local s_A, s_B = math.tointeger(tonumber(l_Row.a) or 0), math.tointeger(tonumber(l_Row.b) or 0)
+			local s_Edge = s_A and s_B and m_NavZones:EdgeBetween(s_Mesh, s_A, s_B)
+			if s_Edge ~= nil then
+				local s_Guard = 0
+				while not s_Edge.Removed and s_Guard < 3 do
+					m_NavZones:BlockEdge(s_Mesh, s_A, s_B)
+					s_Guard = s_Guard + 1
+				end
+				self.m_Removed[_Key(s_A, s_B)] = { A = s_A, B = s_B, At = 0.0 }
+				s_Count = s_Count + 1
+			end
+		end
+	end
+	SQL:Close()
+	if s_Count > 0 then m_Logger:Write(s_Count .. ' learned blocks applied from ' .. s_Table) end
+end
+
+function NavDynamic:_Learn(p_A, p_B, p_Blocked)
+	local s_Table = self:_BlocksTable()
+	if s_Table == nil or not SQL:Open() then return end
+	SQL:Query('CREATE TABLE IF NOT EXISTS ' .. s_Table .. ' (a INTEGER, b INTEGER, PRIMARY KEY (a, b))')
+	local s_A, s_B = math.min(p_A, p_B), math.max(p_A, p_B)
+	if p_Blocked then
+		SQL:Query(string.format('INSERT OR IGNORE INTO %s (a, b) VALUES (%d, %d)', s_Table, s_A, s_B))
+	else
+		SQL:Query(string.format('DELETE FROM %s WHERE a = %d AND b = %d', s_Table, s_A, s_B))
+	end
+	SQL:Close()
 end
 
 ---A bot got stuck on the connection A-B: probe it now.
@@ -134,10 +184,12 @@ function NavDynamic:_Probe(p_Job, p_Now)
 		end
 		self.m_Confirmed = self.m_Confirmed + 1
 		self.m_Removed[s_Key] = { A = p_Job.A, B = p_Job.B, At = p_Now }
+		if p_Job.Kind == 'stuck' then self:_Learn(p_Job.A, p_Job.B, true) end
 		m_Logger:Write('connection ' .. p_Job.A .. '-' .. p_Job.B .. ' blocked by geometry' .. (s_Edge.Removed and ', removed' or ', kept (only way)'))
 	elseif p_Job.Kind == 'recheck' then
 		if m_NavZones:Unblock(s_Mesh, p_Job.A, p_Job.B) then self.m_Restored = self.m_Restored + 1 end
 		self.m_Removed[s_Key] = nil
+		self:_Learn(p_Job.A, p_Job.B, false)
 	end
 end
 

@@ -173,6 +173,7 @@ function NavZones:OnLoadFinished()
 			s_Exists = s_Other
 		end
 	end
+	self._MeshTable = s_Table
 	if s_Exists and #s_Exists > 0 then
 		local s_Rows = SQL:Query('SELECT name, data FROM ' .. s_Table) or {}
 		for l_Index = 1, #s_Rows do
@@ -617,6 +618,12 @@ end
 ---@return integer counts up when a connection was given up (BlockEdge)
 function NavZones:GetPenalties()
 	return self._Penalties
+end
+
+---The mod.db table the mesh was read from (NavDynamic keeps what it learned next to it).
+---@return string|nil
+function NavZones:GetMeshTable()
+	return self._MeshTable
 end
 
 ---The dynamic section of a baked mesh (latent connections, carriers), nil for a census mesh.
