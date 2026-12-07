@@ -51,7 +51,11 @@ local function _IsPlayerInVehicle(p_Player)
 end
 
 function ServerRaycasts:__init()
-	self.m_Enabled = Registry.GAME_RAYCASTING.USE_SERVER_RAYCASTS == true
+	-- Bots that play with no human on the server have no client to raycast for them: without server raycasts
+	-- _CheckForBotBotAttack returns at once and two full squads stand on one flag without a shot (seen on
+	-- Karkand, 12 v 12 at Twin Buildings for a minute).
+	self.m_Enabled = Registry.GAME_RAYCASTING.USE_SERVER_RAYCASTS == true or Registry.BOT_SPAWN.BOTS_WITHOUT_PLAYERS == true
+	Registry.GAME_RAYCASTING.USE_SERVER_RAYCASTS = self.m_Enabled
 	self:_ResetPlayerChecks()
 end
 
