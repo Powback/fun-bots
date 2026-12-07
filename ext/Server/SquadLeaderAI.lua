@@ -47,7 +47,7 @@ local FLANK_OFFSET = 28.0      -- metres beside the enemy the manoeuvre element 
 local SUPPRESS_BURST = 5.0     -- seconds a base-of-fire bot keeps firing at a position it lost sight of
 local RAYS_PER_TICK = 6        -- cover raycasts per squad and tick
 local RIDE_MIN_DISTANCE = 280.0 -- metres: farther objectives are worth a vehicle
-local RIDE_VEHICLE_RANGE = 90.0 -- metres: a transport this close to the leader is taken
+local RIDE_VEHICLE_RANGE = 160.0 -- metres: a transport this close to the leader is taken
 local RIDE_DISMOUNT = 70.0     -- metres from the objective the squad gets out
 local MOUNT_TIMEOUT = 45.0     -- seconds to get everybody aboard before leaving the stragglers
 local RIDE_STUCK = 20.0        -- seconds without progress: get out and walk
@@ -889,6 +889,25 @@ function SquadLeaderAI:OnEngineUpdate(p_DeltaTime)
 					s_Leader and tostring(#(s_Leader._FollowWayPoints or {})) or '-',
 					(s_Leader and s_Leader._RemoteWalk == nil) and ', NOT remote-walking' or '',
 					s_Shooting, s_Attacking, s_NoShoot))
+			end
+		end
+		-- vehicles the squads could take, per team: how many fun-bots knows of, and the nearest to a leader
+		if g_GameDirector ~= nil then
+			for l_Team = 1, 2 do
+				local s_List = g_GameDirector:GetSpawnableVehicle(l_Team) or {}
+				local s_Nearest = nil
+				for _, l_State in pairs(self.m_Squads) do
+					if l_State.Team == l_Team and l_State.LeaderId ~= nil then
+						local s_Leader = m_BotManager:GetBotById(l_State.LeaderId)
+						if s_Leader ~= nil and s_Leader.m_Player ~= nil and s_Leader.m_Player.soldier ~= nil then
+							for _, l_Entity in ipairs(s_List) do
+								local s_Ok, s_D = pcall(function() return l_Entity.transform.trans:Distance(s_Leader.m_Player.soldier.worldTransform.trans) end)
+								if s_Ok and (s_Nearest == nil or s_D < s_Nearest) then s_Nearest = s_D end
+							end
+						end
+					end
+				end
+				m_Logger:Write(string.format('vehicles team %d: %d spawnable, nearest to a leader %s m', l_Team, #s_List, s_Nearest and tostring(math.floor(s_Nearest)) or '-'))
 			end
 		end
 		local s_Raycasts = require('ServerRaycasts')
