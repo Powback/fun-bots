@@ -1595,6 +1595,8 @@ function BotManager:_CheckForBotBotAttack()
 
 	local s_Raycasts = 0
 	local s_ChecksDone = 0
+	self.m_BotBotStats = self.m_BotBotStats or { calls = 0, ready = 0, pairs = 0, inRange = 0, entries = 0 }
+	self.m_BotBotStats.calls = self.m_BotBotStats.calls + 1
 
 	---@type RaycastRequests[]
 	local s_RaycastEntries = {}
@@ -1655,6 +1657,7 @@ function BotManager:_CheckForBotBotAttack()
 		local s_BotInfo = _GetBotInfo(s_BotIdToCheck)
 
 		if s_BotInfo and s_BotInfo.Bot:IsReadyToAttack(false, nil, false, true) then
+			self.m_BotBotStats.ready = self.m_BotBotStats.ready + 1
 			local s_BotX, s_BotY, s_BotZ = s_BotInfo.X, s_BotInfo.Y, s_BotInfo.Z
 			local s_BotTeamId = s_BotInfo.TeamId
 
@@ -1681,7 +1684,9 @@ function BotManager:_CheckForBotBotAttack()
 							local s_DiffZ = s_BotZ - s_EnemyInfo.Z
 							local s_Distance = math.sqrt(s_DiffX * s_DiffX + s_DiffY * s_DiffY + s_DiffZ * s_DiffZ)
 							s_ChecksDone = s_ChecksDone + 1
+							self.m_BotBotStats.pairs = self.m_BotBotStats.pairs + 1
 							local s_MaxDistance = math.max(s_BotInfo.AttackDistance, s_EnemyInfo.AttackDistance)
+							if s_Distance <= s_MaxDistance then self.m_BotBotStats.inRange = self.m_BotBotStats.inRange + 1 end
 
 							-- Far pairs only in every second round (BOT_BOT_FAR_DISTANCE).
 							if s_Distance <= s_MaxDistance and (s_Distance <= s_FarDistance or s_FarRound) then
@@ -1692,6 +1697,7 @@ function BotManager:_CheckForBotBotAttack()
 									Bot2InVehicle = s_EnemyInfo.InVehicle,
 								}
 								s_Raycasts = s_Raycasts + 1
+								self.m_BotBotStats.entries = self.m_BotBotStats.entries + 1
 
 								if s_Raycasts >= s_MaxRaycasts then
 									self._LastBotCheckIndex = i

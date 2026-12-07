@@ -502,15 +502,27 @@ function SquadLeaderAI:OnEngineUpdate(p_DeltaTime)
 				local s_Leader = nil
 				for _, l_Bot in ipairs(s_Alive) do if l_Bot.m_Player.id == l_State.LeaderId then s_Leader = l_Bot end end
 				local s_Where = s_Leader and _Pos(s_Leader) or nil
-				m_Logger:Write(string.format('squad %d/%d %s %s -> (%d, %d) %d/%d alive, leader %s at %s, %s way-points%s',
+				local s_Shooting, s_Attacking, s_NoShoot = 0, 0, 0
+				for _, l_Bot in ipairs(s_Alive) do
+					if l_Bot._ShootPlayer ~= nil then s_Shooting = s_Shooting + 1 end
+					if g_BotStates ~= nil and l_Bot.m_ActiveState == g_BotStates.States.Attacking then s_Attacking = s_Attacking + 1 end
+					if l_Bot._Shoot == false then s_NoShoot = s_NoShoot + 1 end
+				end
+				m_Logger:Write(string.format('squad %d/%d %s %s -> (%d, %d) %d/%d alive, leader %s at %s, %s way-points%s, targets %d attacking %d noshoot %d',
 					l_State.Team, l_State.Squad, tostring(l_State.Phase), tostring(l_State.Objective.kind),
 					math.floor(l_State.Objective.x), math.floor(l_State.Objective.z), #s_Alive, #s_All,
 					s_Leader and s_Leader.m_Player.name or '-',
 					s_Where and string.format('(%d, %d, %d)', math.floor(s_Where.x), math.floor(s_Where.y), math.floor(s_Where.z)) or '-',
 					s_Leader and tostring(#(s_Leader._FollowWayPoints or {})) or '-',
-					(s_Leader and s_Leader._RemoteWalk == nil) and ', NOT remote-walking' or ''))
+					(s_Leader and s_Leader._RemoteWalk == nil) and ', NOT remote-walking' or '',
+					s_Shooting, s_Attacking, s_NoShoot))
 			end
 		end
+		local s_Raycasts = require('ServerRaycasts')
+		local s_Stats = m_BotManager.m_BotBotStats or {}
+		m_Logger:Write(string.format('sight: server raycasts %s, BotsAttackBots %s, bot-bot checks %d, seen %d; calls %s ready %s pairs %s in range %s entries %s',
+			tostring(s_Raycasts.m_Enabled), tostring(Config.BotsAttackBots), s_Raycasts.m_BotBotChecks or 0, s_Raycasts.m_BotBotSeen or 0,
+			tostring(s_Stats.calls), tostring(s_Stats.ready), tostring(s_Stats.pairs), tostring(s_Stats.inRange), tostring(s_Stats.entries)))
 	end
 end
 

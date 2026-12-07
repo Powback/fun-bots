@@ -132,7 +132,10 @@ function ServerRaycasts:CheckBotBot(p_Bot1, p_Bot2, p_Bot1InVehicle, p_Bot2InVeh
 
 	local s_From = _GetEyePosition(s_Player1, p_Bot1InVehicle)
 	local s_To, s_TargetVehicle = _GetEyePosition(s_Player2, p_Bot2InVehicle)
-	return self:CheckSight(s_From, s_To, p_Bot1InVehicle, s_TargetVehicle, 'botbot')
+	local s_Seen = self:CheckSight(s_From, s_To, p_Bot1InVehicle, s_TargetVehicle, 'botbot')
+	self.m_BotBotChecks = (self.m_BotBotChecks or 0) + 1
+	if s_Seen then self.m_BotBotSeen = (self.m_BotBotSeen or 0) + 1 end
+	return s_Seen
 end
 
 ---Server version of the checks the clients do for their own player (ClientBotManager:OnUpdateManagerUpdate).
