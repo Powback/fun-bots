@@ -196,6 +196,14 @@ function BotSpawner:OnEngineUpdate(p_DeltaTime, p_SimulationDeltaTime)
 				break
 			end
 
+			if l_Bot.m_Player.soldier ~= nil and l_Bot.m_ExternalSpawn then
+				-- spawned by another mod (BotSpawner:SpawnExternally): it chose the place, the kit and the tickets
+				l_Bot.m_ExternalSpawn = nil
+				table.remove(self._BotsWithoutPath, l_Index)
+				self:_AdoptExternalSoldier(l_Bot)
+				break
+			end
+
 			if l_Bot.m_Player.soldier ~= nil then
 				self:_SettleDeathTicket(l_Bot)
 				local s_SpecialSpawn, s_SpecialSpawnEntity = self:_GetSpecialSpawnEnity(l_Bot, l_Bot.m_Player.teamId)
@@ -1548,6 +1556,23 @@ function BotSpawner:_SpawnSingleWayBot(p_Player, p_UseRandomWay, p_ActiveWayInde
 
 	if s_Name ~= nil or s_IsRespawn then
 		---@cast s_Name -nil
+		-- Plugin hook: another mod spawns the soldier (RealityMod, through rm-commander's executor). fun-bots
+		-- creates the bot as usual, asks for the spawn, and adopts the soldier once it exists
+		-- (_BotsWithoutPath + m_ExternalSpawn, see _AdoptExternalSoldier).
+		if m_PluginManager:CallHook("BotSpawner:SpawnExternally", s_TeamId, s_SquadId) then
+			local s_Bot = self:GetBot(p_ExistingBot, s_Name, s_TeamId, s_SquadId)
+			if s_Bot == nil then return end
+			m_BotCreator:SetAttributesToBot(s_Bot)
+			self:_SelectLoadout(s_Bot)
+			-- Not NoRespawn while it waits (DestroyDisabledBots would remove it), and its respawn timer asks again
+			-- if the other mod refused (respawn timer of the mod, round not started yet).
+			s_Bot:SetVarsWay(nil, true, 0, 0, false)
+			s_Bot.m_ExternalSpawn = true
+			m_PluginManager:Notify("OnBotSpawnRequested", s_Bot)
+			self:_AddBotWithoutPath(s_Bot)
+			return
+		end
+
 		-- Dynamic jet spawns on conquest maps that support it (XP5_002, XP5_004: jets that spawn in the air). Before the
 		-- spawns of the game: on these levels (with a mesh) the bots spawned there and never got a jet.
 		if self:CQMapSupportDynamicVehicleSpawnReinforncments(s_TeamId) and Config.UseAirVehicles then
@@ -1829,6 +1854,26 @@ function BotSpawner:_KillSoldierKeepRespawn(p_Bot)
 end
 
 ---@param p_Bot Bot
+---A soldier another mod spawned for this bot: keep it where it was put (no teleport to a mate), keep its
+---kit and look (no customization), take its real weapon for aiming, and put the bot onto the closest path
+---or the nav-mesh zone it stands in.
+---@param p_Bot Bot
+function BotSpawner:_AdoptExternalSoldier(p_Bot)
+	local s_Ok, s_Error = pcall(self.UpdateGmWeapon, self, p_Bot)
+	if not s_Ok then
+		m_Logger:Warning('adopt ' .. p_Bot.m_Player.name .. ': weapon not learned: ' .. tostring(s_Error))
+	end
+	local s_Position = p_Bot.m_Player.soldier.worldTransform.trans:Clone()
+	local s_Node = g_GameDirector:FindClosestPath(s_Position, false, true)
+	if s_Node ~= nil then
+		p_Bot:SetVarsWay(nil, true, s_Node.PathIndex, s_Node.PointIndex, false)
+	else
+		p_Bot:SetVarsWay(nil, true, 0, 1, false)
+	end
+	p_Bot:TryEnterZoneAt(s_Position, true)
+	m_PluginManager:Notify("OnBotAdopted", p_Bot)
+end
+
 function BotSpawner:_AddBotWithoutPath(p_Bot)
 	-- A bot whose last spawn failed can still be in the list.
 	for l_Index = 1, #self._BotsWithoutPath do

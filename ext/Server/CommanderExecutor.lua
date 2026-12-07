@@ -39,6 +39,9 @@ local ORDER_TIMEOUT = 240.0   -- seconds before an order is reported with whatev
 
 local POSITIONAL = { move = true, attack = true, defend = true, regroup = true }
 
+-- Let RealityMod spawn the bots' soldiers when it runs (see CommanderExecutor:__init).
+local SPAWN_THROUGH_REALITYMOD = true
+
 function CommanderExecutor:__init()
 	---@type table<integer, table> orderId -> order state
 	self.m_Orders = {}
@@ -47,7 +50,31 @@ function CommanderExecutor:__init()
 	Events:Subscribe('RMCommander:Order', self, self.OnOrder)
 	Events:Subscribe('RMCommander:OrderCancel', self, self.OnCancel)
 	Events:Subscribe('Level:Destroy', self, self.OnLevelDestroy)
+
+	-- Spawning through RealityMod: while RM publishes its state (RMCommander:RMState, once a second) its
+	-- CommanderSpawner is there to answer, so bot soldiers come out of RM's own spawn flow (kits, spawn
+	-- points, magazines) instead of fun-bots'. Without RealityMod nothing changes.
+	self.m_RMSeenAt = -1000.0
+	self.m_SpawnFailures = {}
+	Events:Subscribe('RMCommander:RMState', self, function(p_Self) p_Self.m_RMSeenAt = m_Utilities:GetTime() end)
+	Events:Subscribe('RMCommander:SpawnBotResult', self, self.OnSpawnBotResult)
+	m_PluginManager:AddHook('BotSpawner:SpawnExternally', function()
+		return SPAWN_THROUGH_REALITYMOD and m_Utilities:GetTime() - self.m_RMSeenAt < 5.0
+	end, 100)
+
 	m_PluginManager:Register('commander-executor', self)
+end
+
+---PluginManager notify from BotSpawner: a bot waits for its soldier.
+function CommanderExecutor:OnBotSpawnRequested(p_Bot)
+	Events:Dispatch('RMCommander:SpawnBot', p_Bot.m_Player.id)
+end
+
+function CommanderExecutor:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
+	-- one log line per distinct refusal reason, not one per bot per retry
+	if p_Ok or self.m_SpawnFailures[p_Text] then return end
+	self.m_SpawnFailures[p_Text] = true
+	m_Logger:Write('RealityMod refused a bot spawn: ' .. tostring(p_Text))
 end
 
 -- ─── Helpers ────────────────────────────────────────────────────────────────
