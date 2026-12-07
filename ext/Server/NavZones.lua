@@ -149,6 +149,18 @@ function NavZones:OnLoadFinished()
 	end
 
 	local s_Exists = SQL:Query("select name from sqlite_master where type='table' and name='" .. s_Table .. "'")
+	-- A mesh made for the game mode actually played (a RealityMod layout baked from the level's geometry,
+	-- tools/navbake in rm-commander) beats the mesh of the vanilla mode whose waypoints are borrowed for it
+	-- (NodeEditor falls back to the level's conquest paths, so GetMapName names that mode).
+	local s_Own = tostring(Globals.LevelName) .. '_' .. tostring(Globals.GameMode):gsub(' ', '_') .. '_navzones'
+	if s_Own ~= s_Table then
+		local s_OwnExists = SQL:Query("select name from sqlite_master where type='table' and name='" .. s_Own .. "'")
+		if s_OwnExists and #s_OwnExists > 0 then
+			m_Logger:Write('using the mesh of ' .. s_Own)
+			s_Table = s_Own
+			s_Exists = s_OwnExists
+		end
+	end
 	-- A deathmatch mode without a mesh of its own: the one of Domination on the level, if any. It covers the whole level
 	-- (the close quarters of XP2, where TDM, SDM and GunMaster are played as well); its zones are no objectives there
 	-- (GameDirector:_InitObjectives), the bots roam it (Bot:_ZoneRoam). Not the mesh of conquest: it only covers the
@@ -178,7 +190,9 @@ function NavZones:OnLoadFinished()
 
 	local s_Junctions = self:_LinkJunctions()
 	print('[NavZones] ' .. self._Count .. ' zones, ' .. (self._Mesh and #self._Mesh.Points or 0) .. ' points, '
-		.. s_Junctions .. ' junctions for ' .. m_NodeCollection:GetMapName())
+		.. s_Junctions .. ' junctions for ' .. m_NodeCollection:GetMapName() .. ' from ' .. s_Table)
+	-- the runtime side of a baked mesh (NavDynamic.lua is required after this file)
+	if g_NavDynamic ~= nil then g_NavDynamic:OnMeshBuilt() end
 end
 
 ---Takes over the mesh of the debug-server (DebugCommands "navzones_apply").
@@ -500,6 +514,9 @@ end
 ---@param p_Data table the mesh as in the table (version 2)
 function NavZones:_Build(p_Data)
 	self._Mesh = _ParseMesh(p_Data)
+	-- A baked mesh (rm-commander tools/navbake) says which connections exist only once a destructible obstacle
+	-- is gone ("latent") and which placements carry each connection: NavDynamic switches them at runtime.
+	self._Dynamic = type(p_Data.dynamic) == 'table' and p_Data.dynamic or nil
 	if type(p_Data.vehicle) == 'table' then
 		local s_Vehicle = _ParseMesh(p_Data.vehicle)
 		if #s_Vehicle.Points > 0 then
@@ -600,6 +617,72 @@ end
 ---@return integer counts up when a connection was given up (BlockEdge)
 function NavZones:GetPenalties()
 	return self._Penalties
+end
+
+---The dynamic section of a baked mesh (latent connections, carriers), nil for a census mesh.
+---@return table|nil
+function NavZones:GetDynamic()
+	return self._Dynamic
+end
+
+---The connection from p_A to p_B (one direction), nil if there is none.
+---@param p_Zone NavZone
+---@param p_A integer
+---@param p_B integer
+---@return table|nil
+function NavZones:EdgeBetween(p_Zone, p_A, p_B)
+	local s_Neighbours = p_Zone.Neighbours[p_A] or {}
+	for l_Index = 1, #s_Neighbours do
+		if s_Neighbours[l_Index].To == p_B then return s_Neighbours[l_Index] end
+	end
+	return nil
+end
+
+---Adds a connection between two points of the mesh (both directions): a latent connection whose obstacle is
+---gone (NavDynamic). p_Corners are Vec3 from p_A towards p_B.
+---@param p_Zone NavZone
+---@param p_A integer
+---@param p_B integer
+---@param p_Cost number
+---@param p_Corners Vec3[]
+---@return boolean added
+function NavZones:AddEdge(p_Zone, p_A, p_B, p_Cost, p_Corners)
+	local s_Mesh = p_Zone.Mesh
+	if s_Mesh.Points[p_A] == nil or s_Mesh.Points[p_B] == nil or self:EdgeBetween(s_Mesh, p_A, p_B) ~= nil then
+		return false
+	end
+	local s_Reversed = {}
+	for l_Corner = #p_Corners, 1, -1 do s_Reversed[#s_Reversed + 1] = p_Corners[l_Corner] end
+	table.insert(s_Mesh.Neighbours[p_A], { To = p_B, Cost = p_Cost, Corners = p_Corners, Penalty = 0.0 })
+	table.insert(s_Mesh.Neighbours[p_B], { To = p_A, Cost = p_Cost, Corners = s_Reversed, Penalty = 0.0 })
+	self._Topology = self._Topology + 1
+	_ComputeParts(s_Mesh)
+	m_Logger:Write('connection ' .. p_A .. '-' .. p_B .. ' opened')
+	return true
+end
+
+---Takes the penalties off a connection and puts it back if it was removed: the way is clear again (NavDynamic).
+---@param p_Zone NavZone
+---@param p_A integer
+---@param p_B integer
+---@return boolean restored (it was removed)
+function NavZones:Unblock(p_Zone, p_A, p_B)
+	local s_Mesh = p_Zone.Mesh
+	local s_Restored = false
+	for _, l_Pair in ipairs({ { p_A, p_B }, { p_B, p_A } }) do
+		local l_Edge = self:EdgeBetween(s_Mesh, l_Pair[1], l_Pair[2])
+		if l_Edge ~= nil then
+			if l_Edge.Removed then s_Restored = true end
+			l_Edge.Removed = nil
+			l_Edge.Penalty = 0.0
+		end
+	end
+	if s_Restored then
+		self._Topology = self._Topology + 1
+		_ComputeParts(s_Mesh)
+		m_Logger:Write('connection ' .. p_A .. '-' .. p_B .. ' restored')
+	end
+	return s_Restored
 end
 
 ---The mesh (a zone without name and points of its own). nil without mesh.

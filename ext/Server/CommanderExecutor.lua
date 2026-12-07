@@ -34,7 +34,8 @@ local m_PluginManager = require('PluginManager')
 local UPDATE_INTERVAL = 0.25  -- seconds between progress checks
 local END_RANGE = 3.0         -- metres: a bot this close to its end point has arrived
 local SPREAD = 4.0            -- metres between bots around the target point
-local STUCK_TIME = 20.0       -- seconds without 1 m of progress: that bot holds where it got to
+local STUCK_TIME = 12.0       -- seconds without 1 m of progress: the connection is given up and the bot rerouted
+local MAX_REROUTES = 3        -- times a bot is routed around a blocked connection before it holds where it got to
 local ORDER_TIMEOUT = 240.0   -- seconds before an order is reported with whatever arrived
 
 local POSITIONAL = { move = true, attack = true, defend = true, regroup = true }
@@ -228,8 +229,17 @@ local function _Route(p_Bot, p_End)
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed)
 	if s_Route == nil then return nil, 'no route over the nav-mesh' end
 
+	-- Every way-point remembers the mesh connection it belongs to (From-To): a bot stuck on it reports that
+	-- connection (NavDynamic probes it, everybody routes around it). Corners where the mesh says to jump
+	-- (a low wall, a ledge) carry the jump flag the path follower knows (ExtraMode 1).
+	local s_Leg = 1
 	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
-		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = l_Point.Position }
+		local s_Jump = (l_Point.Flags or 0) & NavZoneFlags.Jump ~= 0
+		s_Points[#s_Points + 1] = {
+			SpeedMode = BotMoveSpeeds.Normal, Position = l_Point.Position, ExtraMode = s_Jump and 1 or 0,
+			EdgeFrom = s_Route[s_Leg], EdgeTo = s_Route[s_Leg + 1],
+		}
+		if l_Point.Point ~= nil then s_Leg = s_Leg + 1 end
 	end
 	local s_Last = s_Mesh.Points[s_To]
 	local s_Reach = Vec3(s_Last.X, s_Last.Y, s_Last.Z)
@@ -344,7 +354,7 @@ function CommanderExecutor:_Start(p_Order)
 		else
 			_Command(l_Bot, s_Id, s_Points)
 			local s_Here = l_Bot.m_Player.soldier.worldTransform.trans:Clone()
-			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Anchor = s_Here, AnchorTime = s_Now }
+			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Target = s_End, Anchor = s_Here, AnchorTime = s_Now, Reroutes = 0 }
 			s_ShortNote = s_ShortNote or s_Note
 		end
 	end
@@ -405,9 +415,33 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 					l_Entry.Anchor, l_Entry.AnchorTime = s_Here:Clone(), s_Now
 					s_Walking = s_Walking + 1
 				elseif s_Now - l_Entry.AnchorTime > STUCK_TIME then
-					l_Entry.Stuck = true -- no progress: it holds where it got to, and says so
-					s_Bot._FollowWayPoints = {}
-					s_Stuck = s_Stuck + 1
+					-- No progress on this connection: give it up for everyone (penalty, removed once NavDynamic's
+					-- raycast finds geometry in the way), and route the bot around it. After MAX_REROUTES it
+					-- holds where it got to, and says so.
+					local s_Next = s_Bot._FollowWayPoints[1]
+					if s_Next ~= nil and s_Next.EdgeFrom ~= nil and s_Next.EdgeTo ~= nil then
+						local s_Mesh = m_NavZones:GetMesh()
+						if s_Mesh ~= nil then
+							m_NavZones:BlockEdge(s_Mesh, s_Next.EdgeFrom, s_Next.EdgeTo)
+							if g_NavDynamic ~= nil then g_NavDynamic:ReportStuck(s_Next.EdgeFrom, s_Next.EdgeTo) end
+						end
+					end
+					l_Entry.Reroutes = (l_Entry.Reroutes or 0) + 1
+					local s_Points = nil
+					if l_Entry.Reroutes <= MAX_REROUTES then
+						s_Points = _Route(s_Bot, l_Entry.Target or l_Entry.End)
+					end
+					if s_Points ~= nil then
+						_Command(s_Bot, l_Id, s_Points)
+						l_Entry.Anchor, l_Entry.AnchorTime = s_Here:Clone(), s_Now
+						s_Walking = s_Walking + 1
+						m_Logger:Write(string.format('order %s: %s stuck, rerouted (%d)', tostring(l_Id),
+							tostring(s_Bot.m_Player and s_Bot.m_Player.name), l_Entry.Reroutes))
+					else
+						l_Entry.Stuck = true
+						s_Bot._FollowWayPoints = {}
+						s_Stuck = s_Stuck + 1
+					end
 				else
 					s_Walking = s_Walking + 1
 				end

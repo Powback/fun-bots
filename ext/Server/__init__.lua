@@ -75,6 +75,8 @@ local m_GameDirector = require('GameDirector')
 local m_NavZones = require('NavZones')
 -- Routes over the navigation paths, from zone to zone (sets g_NavRoutes, used by NodeCollection and GameDirector).
 require('NavRoutes')
+-- The walking mesh as the level is now: connections probed with raycasts, opened and closed as destruction goes.
+require('NavDynamic')
 -- Orders from other mods (rm-commander's browser commander) over the RMCommander:* events.
 require('CommanderExecutor')
 ---@type AimEvaluation
