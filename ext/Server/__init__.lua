@@ -75,6 +75,8 @@ local m_GameDirector = require('GameDirector')
 local m_NavZones = require('NavZones')
 -- Routes over the navigation paths, from zone to zone (sets g_NavRoutes, used by NodeCollection and GameDirector).
 require('NavRoutes')
+-- Orders from other mods (rm-commander's browser commander) over the RMCommander:* events.
+require('CommanderExecutor')
 ---@type AimEvaluation
 local m_AimEvaluation = require('AimEvaluation')
 ---@type ServerRaycasts
