@@ -132,6 +132,9 @@ end
 
 local OFF_TARGET = 25.0  -- metres: past this the bot walks to the closest reachable point and stops there
 local START_RANGE = 40.0 -- metres around the bot searched for a way onto the mesh
+local BRIDGE_TRIGGER = 60.0 -- metres: when the bot's own part gets no closer than this, cross to the target's part
+local BRIDGE_STEP = 15.0  -- metres between the points of an off-mesh walk
+local MAX_BRIDGE = 900.0  -- metres: longest straight walk off the mesh
 
 ---The mesh point closest to p_Position among the points of one connected part. The mesh falls apart into
 ---parts (Mesh.Part[point]) and a route only exists inside one, so the geometrically closest point to a
@@ -188,10 +191,43 @@ local function _Route(p_Bot, p_End)
 		end
 	end
 	if s_To == nil then return nil, 'nothing reachable from where the bot is' end
+
+	-- The bot's own part does not get near the target (RealityMod's main bases lie on islands of a mesh
+	-- made for the vanilla layouts): walk straight over the terrain to the part the target lies in, then
+	-- route over that part. Ground height is ray-cast every BRIDGE_STEP metres.
+	local s_Points = {}
+	local s_BridgeNote = nil
+	if math.sqrt(s_ToDistance) > BRIDGE_TRIGGER then
+		local s_TargetPoint = m_NavZones:Closest(s_Mesh, p_End)
+		local s_TargetPart = s_TargetPoint ~= nil and s_Mesh.Part[s_TargetPoint] or nil
+		if s_TargetPart ~= nil and s_TargetPart ~= s_Mesh.Part[s_From] then
+			local s_Entry = _ClosestInPart(s_Mesh, s_TargetPart, s_Here)
+			local s_End = _ClosestInPart(s_Mesh, s_TargetPart, p_End)
+			if s_Entry ~= nil and s_End ~= nil then
+				local s_EndPoint = s_Mesh.Points[s_End]
+				local s_EndDistance = (s_EndPoint.X - p_End.x) ^ 2 + (s_EndPoint.Z - p_End.z) ^ 2
+				local s_EntryPoint = s_Mesh.Points[s_Entry]
+				local s_Length = math.sqrt((s_EntryPoint.X - s_Here.x) ^ 2 + (s_EntryPoint.Z - s_Here.z) ^ 2)
+				if s_EndDistance < s_ToDistance and s_Length <= MAX_BRIDGE then
+					local s_Steps = math.max(1, math.ceil(s_Length / BRIDGE_STEP))
+					for l_Step = 1, s_Steps do
+						local s_T = l_Step / s_Steps
+						local s_X = s_Here.x + (s_EntryPoint.X - s_Here.x) * s_T
+						local s_Z = s_Here.z + (s_EntryPoint.Z - s_Here.z) * s_T
+						local s_Ground = _Ground(s_X, 0, s_Z)
+							or Vec3(s_X, s_Here.y + (s_EntryPoint.Y - s_Here.y) * s_T, s_Z)
+						s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = s_Ground }
+					end
+					s_From, s_To, s_ToDistance = s_Entry, s_End, s_EndDistance
+					s_BridgeNote = string.format('%d m off the mesh first', math.floor(s_Length))
+				end
+			end
+		end
+	end
+
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed)
 	if s_Route == nil then return nil, 'no route over the nav-mesh' end
 
-	local s_Points = {}
 	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
 		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = l_Point.Position }
 	end
@@ -201,9 +237,11 @@ local function _Route(p_Bot, p_End)
 	if s_Off <= OFF_TARGET then
 		-- the target itself is on open ground next to the mesh: finish the last metres straight
 		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = p_End }
-		return s_Points, p_End, nil
+		return s_Points, p_End, s_BridgeNote
 	end
-	return s_Points, s_Reach, string.format('closest reachable point is %d m from the target', math.floor(s_Off))
+	local s_Note = string.format('closest reachable point is %d m from the target', math.floor(s_Off))
+	if s_BridgeNote ~= nil then s_Note = s_BridgeNote .. ', ' .. s_Note end
+	return s_Points, s_Reach, s_Note
 end
 
 ---Take the bot off its own movement and onto p_Points (empty = hold where it is).
@@ -341,12 +379,14 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 	self.m_NextUpdate = s_Now + UPDATE_INTERVAL
 
 	for l_Id, l_State in pairs(self.m_Orders) do
-		local s_Walking, s_Arrived, s_Lost = 0, 0, 0
+		local s_Walking, s_Arrived, s_Lost, s_Stuck = 0, 0, 0, 0
 		for _, l_Entry in ipairs(l_State.Bots) do
 			local s_Bot = l_Entry.Bot
 			local s_Soldier = s_Bot.m_Player and s_Bot.m_Player.soldier
 			if l_Entry.Lost then
 				s_Lost = s_Lost + 1
+			elseif l_Entry.Stuck then
+				s_Stuck = s_Stuck + 1
 			elseif s_Soldier == nil or not _Carries(s_Bot, l_Id) then
 				l_Entry.Lost = true -- died (a respawn clears _RemoteWalk) or taken by another order
 				s_Lost = s_Lost + 1
@@ -365,9 +405,9 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 					l_Entry.Anchor, l_Entry.AnchorTime = s_Here:Clone(), s_Now
 					s_Walking = s_Walking + 1
 				elseif s_Now - l_Entry.AnchorTime > STUCK_TIME then
-					l_Entry.Arrived = true -- stuck: it holds where it got to
+					l_Entry.Stuck = true -- no progress: it holds where it got to, and says so
 					s_Bot._FollowWayPoints = {}
-					s_Arrived = s_Arrived + 1
+					s_Stuck = s_Stuck + 1
 				else
 					s_Walking = s_Walking + 1
 				end
@@ -380,11 +420,14 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 			self.m_Orders[l_Id] = nil
 		elseif s_Walking == 0 then
 			local s_Note = s_Arrived .. '/' .. s_Total .. ' arrived, holding'
+			if s_Stuck > 0 then s_Note = s_Note .. ', ' .. s_Stuck .. ' stuck on the way' end
 			if s_Lost > 0 then s_Note = s_Note .. ', ' .. s_Lost .. ' lost' end
-			_Status(l_Id, 'done', s_Note)
+			-- nobody got there: that is a failure, not "done"
+			_Status(l_Id, s_Arrived > 0 and 'done' or 'failed', s_Note)
 			self.m_Orders[l_Id] = nil -- the bots keep holding (their _RemoteWalk stays) until released
 		elseif s_Now - l_State.Started > ORDER_TIMEOUT then
-			_Status(l_Id, 'done', 'timed out: ' .. s_Arrived .. '/' .. s_Total .. ' arrived')
+			_Status(l_Id, s_Arrived > 0 and 'done' or 'failed',
+				'timed out: ' .. s_Arrived .. '/' .. s_Total .. ' arrived, ' .. s_Stuck .. ' stuck')
 			self.m_Orders[l_Id] = nil
 		end
 	end
