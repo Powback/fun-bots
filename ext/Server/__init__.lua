@@ -79,6 +79,9 @@ require('NavRoutes')
 require('NavDynamic')
 -- Orders from other mods (rm-commander's browser commander) over the RMCommander:* events.
 require('CommanderExecutor')
+-- Bot squads led by their squad leaders, and a commander for a team without a human one.
+require('SquadLeaderAI')
+require('CommanderAI')
 ---@type AimEvaluation
 local m_AimEvaluation = require('AimEvaluation')
 ---@type ServerRaycasts

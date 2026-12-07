@@ -1,0 +1,230 @@
+---@class CommanderAI
+---@overload fun():CommanderAI
+CommanderAI = class('CommanderAI')
+
+-- The commander of a team that has no human commander: plans the Advance & Secure lane from RealityMod's own
+-- state (RMCommander:RMState, once a second) and gives the squads their objectives.
+--
+--   PreGame            everybody holds in main (RM teleports humans back; bots would wander into the enemy
+--                      main and die to the out-of-bounds timer)
+--   InGame             the lane: the flag the team can attack now (active for it, not its own) gets most
+--                      squads; the own flag the enemy can attack gets the defenders; with enough squads one
+--                      runs logistics: a FOB between the defended and the attacked flag, built from supplies
+--                      carried from main
+--   after the round    hold
+--
+-- Orders go through the database (RMCommander:AutoOrder -> bridge -> bot_order -> executor), so the browser
+-- shows the AI's plan like a human's; the executor hands an automatic order to the SquadLeaderAI. A human
+-- order for a team (seen as a non-auto order) silences the AI for that team for HUMAN_YIELD seconds.
+
+---@type Logger
+local m_Logger = Logger('CommanderAI', true)
+---@type BotManager
+local m_BotManager = require('BotManager')
+---@type Utilities
+local m_Utilities = require('__shared/Utilities')
+
+local PLAN_INTERVAL = 8.0     -- seconds between plans
+local HUMAN_YIELD = 150.0     -- seconds the AI stays out of a team after a human order
+local REISSUE = 240.0         -- seconds after which a squad's standing objective is sent again (respawned bots)
+local ATTACK_SHARE = 0.6      -- share of the squads that attack
+local FOB_BEHIND = 140.0      -- metres behind the attacked flag (towards the defended one) for a FOB
+local FOB_MIN_SQUADS = 4      -- squads needed before one runs logistics
+
+function CommanderAI:__init()
+	self.m_State = nil
+	self.m_StateAt = -1000.0
+	self.m_Human = { [1] = -1000.0, [2] = -1000.0 }
+	self.m_Next = 0.0
+	self.m_Plan = {}        -- "team:squad" -> { kind, x, y, z, ref, at }
+	self.m_Enabled = true
+	Events:Subscribe('RMCommander:RMState', self, self.OnRMState)
+	Events:Subscribe('RMCommander:Order', self, self.OnOrder)
+	Events:Subscribe('Engine:Update', self, self.OnEngineUpdate)
+	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Plan = {}; p_Self.m_State = nil end)
+end
+
+function CommanderAI:OnRMState(p_State)
+	self.m_State = p_State
+	self.m_StateAt = m_Utilities:GetTime()
+end
+
+---Kits of the players as RealityMod reports them (playerId -> kit name).
+function CommanderAI:Kits()
+	return self.m_State and self.m_State.kits or {}
+end
+
+function CommanderAI:OnOrder(p_Order)
+	if p_Order == nil or p_Order.auto then return end
+	local s_Team = math.tointeger(tonumber(p_Order.team) or 0) or 0
+	if s_Team == 1 or s_Team == 2 then
+		if m_Utilities:GetTime() - self.m_Human[s_Team] > HUMAN_YIELD then
+			m_Logger:Write('team ' .. s_Team .. ': a human commander gives orders, the AI stands back')
+		end
+		self.m_Human[s_Team] = m_Utilities:GetTime()
+	end
+end
+
+-- ─── the lane ───────────────────────────────────────────────────────────────
+
+local function _Num(p_V) return math.tointeger(tonumber(p_V) or 0) or 0 end
+
+---The flags in lane order, from team 1's end to team 2's end (next pointers), plus a map by id.
+local function _Lane(p_Flags)
+	local s_ById, s_Pointed = {}, {}
+	for _, l_Flag in ipairs(p_Flags) do
+		s_ById[_Num(l_Flag.id)] = l_Flag
+		for _, l_Next in ipairs(l_Flag.next or {}) do s_Pointed[_Num(l_Next)] = true end
+	end
+	local s_Order = {}
+	local s_Cur = nil
+	for _, l_Flag in ipairs(p_Flags) do
+		if not s_Pointed[_Num(l_Flag.id)] then s_Cur = l_Flag break end
+	end
+	local s_Seen = {}
+	while s_Cur ~= nil and not s_Seen[_Num(s_Cur.id)] do
+		s_Seen[_Num(s_Cur.id)] = true
+		s_Order[#s_Order + 1] = s_Cur
+		local s_NextId = s_Cur.next and s_Cur.next[1]
+		s_Cur = s_NextId and s_ById[_Num(s_NextId)] or nil
+	end
+	for _, l_Flag in ipairs(p_Flags) do
+		if not s_Seen[_Num(l_Flag.id)] then s_Order[#s_Order + 1] = l_Flag end
+	end
+	return s_Order
+end
+
+---What a team should attack and defend right now.
+---@return table|nil attack flag, table|nil defend flag
+local function _Targets(p_Team, p_Lane)
+	local s_Enemy = p_Team == 1 and 2 or 1
+	local s_Attack, s_Defend = nil, nil
+	for _, l_Flag in ipairs(p_Lane) do
+		local s_Owner = _Num(l_Flag.owner)
+		local s_ActiveMe = p_Team == 1 and l_Flag.active1 or l_Flag.active2
+		local s_ActiveEnemy = s_Enemy == 1 and l_Flag.active1 or l_Flag.active2
+		if s_Attack == nil and s_Owner ~= p_Team and s_ActiveMe then s_Attack = l_Flag end
+		if s_Owner == p_Team and s_ActiveEnemy then s_Defend = l_Flag end
+	end
+	if s_Defend == nil then
+		-- no own flag under threat: the own flag nearest the front (last own flag in lane order from our side)
+		local s_Own = {}
+		for _, l_Flag in ipairs(p_Lane) do if _Num(l_Flag.owner) == p_Team then s_Own[#s_Own + 1] = l_Flag end end
+		if #s_Own > 0 then s_Defend = p_Team == 1 and s_Own[#s_Own] or s_Own[1] end
+	end
+	return s_Attack, s_Defend
+end
+
+local function _Squads(p_Team)
+	local s_Ids, s_Seen = {}, {}
+	for _, l_Bot in ipairs(m_BotManager:GetBots(p_Team)) do
+		local s_Squad = l_Bot.m_Player and l_Bot.m_Player.squadId or 0
+		if s_Squad > 0 and not s_Seen[s_Squad] then s_Seen[s_Squad] = true; s_Ids[#s_Ids + 1] = s_Squad end
+	end
+	table.sort(s_Ids)
+	return s_Ids
+end
+
+local function _Base(p_State, p_Team)
+	for _, l_Base in ipairs(p_State.bases or {}) do
+		if _Num(l_Base.team) == p_Team then return l_Base end
+	end
+	return nil
+end
+
+-- ─── planning ───────────────────────────────────────────────────────────────
+
+function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_Now)
+	local s_Key = p_Team .. ':' .. p_Squad
+	local s_Old = self.m_Plan[s_Key]
+	if s_Old ~= nil and s_Old.kind == p_Kind and math.abs(s_Old.x - p_X) < 3 and math.abs(s_Old.z - p_Z) < 3
+		and p_Now - s_Old.at < REISSUE then
+		return
+	end
+	self.m_Plan[s_Key] = { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref, at = p_Now }
+	-- the squad leader AI gets it at once; the database copy (for the browser and the status flow) follows
+	if g_SquadLeaderAI ~= nil then
+		g_SquadLeaderAI:SetObjective(p_Team, p_Squad, { kind = p_Kind, x = p_X, y = p_Y, z = p_Z, ref = p_Ref })
+	end
+	Events:Dispatch('RMCommander:AutoOrder', {
+		team = p_Team, targetKind = 'squad', targetId = p_Squad,
+		kind = (p_Kind == 'fob') and 'defend' or p_Kind, x = p_X, y = p_Y, z = p_Z,
+		targetRef = (p_Kind == 'fob') and ('FOB ' .. tostring(p_Ref)) or tostring(p_Ref or ''),
+	})
+end
+
+function CommanderAI:_PlanTeam(p_Team, p_Now)
+	local s_State = self.m_State
+	local s_Round = s_State.round and tostring(s_State.round.state) or ''
+	local s_Squads = _Squads(p_Team)
+	if #s_Squads == 0 then return end
+	local s_Base = _Base(s_State, p_Team)
+
+	if s_Round ~= 'InGame' then
+		-- hold in main (PreGame) or where they are (after the round)
+		for _, l_Squad in ipairs(s_Squads) do
+			local s_X, s_Y, s_Z = 0, 0, 0
+			if s_Base ~= nil then s_X, s_Y, s_Z = s_Base.x, s_Base.y, s_Base.z end
+			self:_Assign(p_Team, l_Squad, 'hold', s_X, s_Y, s_Z, s_Round, p_Now)
+		end
+		return
+	end
+
+	local s_Lane = _Lane(s_State.flags or {})
+	local s_Attack, s_Defend = _Targets(p_Team, s_Lane)
+	local s_Count = #s_Squads
+	local s_Attackers = s_Attack and math.max(1, math.floor(s_Count * ATTACK_SHARE + 0.5)) or 0
+	if s_Attack and s_Defend and s_Count >= 2 then s_Attackers = math.min(s_Attackers, s_Count - 1) end
+	local s_Logistics = (s_Count >= FOB_MIN_SQUADS and s_Attack ~= nil and s_Defend ~= nil) and 1 or 0
+	-- a FOB only where none of ours stands already near the front
+	if s_Logistics == 1 then
+		for _, l_Fob in ipairs(s_State.fobs or {}) do
+			if _Num(l_Fob.team) == p_Team and s_Attack ~= nil
+				and math.sqrt((l_Fob.x - s_Attack.x) ^ 2 + (l_Fob.z - s_Attack.z) ^ 2) < FOB_BEHIND * 1.6 then
+				s_Logistics = 0
+			end
+		end
+	end
+
+	local s_Index = 0
+	for _, l_Squad in ipairs(s_Squads) do
+		s_Index = s_Index + 1
+		if s_Logistics == 1 and s_Index == s_Count then
+			-- the last squad: logistics. The FOB site lies on the line defend -> attack, FOB_BEHIND short of the attack
+			local s_Dx, s_Dz = s_Attack.x - s_Defend.x, s_Attack.z - s_Defend.z
+			local s_Len = math.max(1.0, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
+			local s_Back = math.min(s_Len * 0.5, FOB_BEHIND)
+			local s_X = s_Attack.x - s_Dx / s_Len * s_Back
+			local s_Z = s_Attack.z - s_Dz / s_Len * s_Back
+			self:_Assign(p_Team, l_Squad, 'fob', s_X, 0, s_Z, s_Attack.name, p_Now)
+		elseif s_Attack ~= nil and s_Index <= s_Attackers then
+			self:_Assign(p_Team, l_Squad, 'attack', s_Attack.x, s_Attack.y, s_Attack.z, s_Attack.name, p_Now)
+		elseif s_Defend ~= nil then
+			self:_Assign(p_Team, l_Squad, 'defend', s_Defend.x, s_Defend.y, s_Defend.z, s_Defend.name, p_Now)
+		elseif s_Attack ~= nil then
+			self:_Assign(p_Team, l_Squad, 'attack', s_Attack.x, s_Attack.y, s_Attack.z, s_Attack.name, p_Now)
+		elseif s_Base ~= nil then
+			self:_Assign(p_Team, l_Squad, 'defend', s_Base.x, s_Base.y, s_Base.z, s_Base.name, p_Now)
+		end
+	end
+end
+
+function CommanderAI:OnEngineUpdate(p_DeltaTime)
+	local s_Now = m_Utilities:GetTime()
+	if s_Now < self.m_Next or not self.m_Enabled then return end
+	self.m_Next = s_Now + PLAN_INTERVAL
+	if self.m_State == nil or s_Now - self.m_StateAt > 5.0 then return end
+	for l_Team = 1, 2 do
+		if s_Now - self.m_Human[l_Team] > HUMAN_YIELD then
+			local s_Ok, s_Error = pcall(self._PlanTeam, self, l_Team, s_Now)
+			if not s_Ok then m_Logger:Error('team ' .. l_Team .. ': ' .. tostring(s_Error)) end
+		end
+	end
+end
+
+if g_CommanderAI == nil then
+	---@type CommanderAI
+	g_CommanderAI = CommanderAI()
+end
+
+return g_CommanderAI

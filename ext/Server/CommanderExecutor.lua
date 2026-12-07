@@ -68,8 +68,11 @@ end
 
 ---PluginManager notify from BotSpawner: a bot waits for its soldier.
 function CommanderExecutor:OnBotSpawnRequested(p_Bot)
-	Events:Dispatch('RMCommander:SpawnBot', p_Bot.m_Player.id)
+	-- the kit is the bot's role in its squad (SquadLeaderAI); RealityMod applies its kit limits to it
+	local s_Kit = g_SquadLeaderAI ~= nil and g_SquadLeaderAI:KitFor(p_Bot) or nil
+	Events:Dispatch('RMCommander:SpawnBot', p_Bot.m_Player.id, s_Kit)
 end
+
 
 function CommanderExecutor:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
 	-- one log line per distinct refusal reason, not one per bot per retry
@@ -269,6 +272,25 @@ local function _Carries(p_Bot, p_OrderId)
 	return p_Bot._RemoteWalk ~= nil and p_Bot._RemoteWalk.CommandId == _CommandId(p_OrderId)
 end
 
+---A route for one bot to a position, for the squad leader AI. nil + reason without one.
+function CommanderExecutor:RouteBot(p_Bot, p_End)
+	if p_Bot.m_Player == nil or p_Bot.m_Player.soldier == nil then return nil, 'dead' end
+	local s_Ok, s_Points, s_Reach, s_Note = pcall(_Route, p_Bot, p_End)
+	if not s_Ok then return nil, tostring(s_Points) end
+	return s_Points, s_Reach, s_Note
+end
+
+---Walk one bot along points (empty = hold), tagged so the bot's own movement stays off (RemoteWalk).
+function CommanderExecutor:CommandBot(p_Bot, p_Tag, p_Points)
+	p_Bot._TargetPoint = nil
+	p_Bot._NextTargetPoint = nil
+	p_Bot.m_Zone = nil
+	p_Bot.m_Border = nil
+	p_Bot._FollowTargetPlayer = nil
+	p_Bot._RemoteWalk = { CommandId = 'sl:' .. tostring(p_Tag) }
+	p_Bot._FollowWayPoints = p_Points
+end
+
 ---Hand the bot back to its normal AI (only if it still carries p_OrderId, or any order when nil).
 local function _Release(p_Bot, p_OrderId)
 	if p_Bot._RemoteWalk == nil then return end
@@ -294,6 +316,20 @@ end
 
 function CommanderExecutor:_Start(p_Order)
 	local s_Id = _Id(p_Order.id)
+	-- An automatic order (CommanderAI, through the database): the squad leader AI already has the objective;
+	-- it reports the status under this id. Cancel and release still go through the executor below.
+	if p_Order.auto and p_Order.targetKind == 'squad' and g_SquadLeaderAI ~= nil and p_Order.kind ~= 'release' then
+		local s_Objective = g_SquadLeaderAI:GetObjective(p_Order.team, p_Order.targetId)
+		if s_Objective == nil then
+			m_Logger:Write(string.format('order %s: auto, but the squad leader AI has no objective for %s/%s',
+				tostring(s_Id), tostring(p_Order.team), tostring(p_Order.targetId)))
+		end
+		if s_Objective ~= nil then
+			s_Objective.orderId = s_Id
+			g_SquadLeaderAI:SetObjective(p_Order.team, p_Order.targetId, s_Objective)
+			return _Status(s_Id, 'executing', 'squad leader has it')
+		end
+	end
 	local s_Bots, s_Total = _BotsFor(p_Order)
 	if #s_Bots == 0 then
 		local s_Why = 'all of its bots are dead'
