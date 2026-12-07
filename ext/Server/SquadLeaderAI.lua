@@ -39,6 +39,13 @@ local REVIVE_WAIT = 4.0        -- seconds a bot lies down before a medic goes (R
 local AMMO_LOW_MAGS = 1        -- spare magazines below which a rifleman resupplies the mate
 local REPLAN_MEMBERS = 15.0    -- seconds between re-placing members at the objective
 local STUCK_SECONDS = 8.0      -- a leader without a metre of progress for this long gives its connection up
+local CONTACT_MEMORY = 12.0    -- seconds a contact lives on after the last sighting
+local CONTACT_RANGE = 90.0     -- metres: an enemy seen farther away is reported, not fought as a squad
+local COVER_SEARCH = 16.0      -- metres around a bot searched for a cover point
+local COVER_RECHECK = 10.0     -- seconds before a base-of-fire bot looks for better cover again
+local FLANK_OFFSET = 28.0      -- metres beside the enemy the manoeuvre element goes to first
+local SUPPRESS_BURST = 5.0     -- seconds a base-of-fire bot keeps firing at a position it lost sight of
+local RAYS_PER_TICK = 6        -- cover raycasts per squad and tick
 
 local KIT_ROLES = { 'Medic', 'AutomaticRifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
 
@@ -230,6 +237,211 @@ local function _Report(p_State, p_Status, p_Note)
 	Events:Dispatch('RMCommander:OrderStatus', p_State.OrderId, p_Status, p_Note or '')
 end
 
+-- ─── contact drill ──────────────────────────────────────────────────────────
+--
+-- A squad in contact fights as a squad, not as four bots: the leader and the automatic rifleman are the base
+-- of fire (they take cover facing the enemy and keep firing - at the enemy, or for a few seconds at the spot it
+-- vanished into), the rest are the manoeuvre element (they go round the enemy's side and assault it from there).
+-- fun-bots does the shooting itself (StateAttacking: aim, bursts, strafing); this decides who stands where.
+-- Contact = a member has a target (fun-bots' sight checks) within CONTACT_RANGE; it ends CONTACT_MEMORY after
+-- the last sighting, then the squad forms up on the leader again and the objective goes on.
+
+---Is there a waist-high obstacle between p_Point and p_Enemy (a ray at 0.8 m blocked) that a standing soldier
+---still shoots over (a ray at 1.6 m clear)? Two raycasts.
+local function _IsCoverAgainst(p_Point, p_Enemy)
+	-- distinct bits, so a sum is the same as the OR (and luajit can parse the file for a syntax check)
+	local s_Flags = RayCastFlags.DontCheckCharacter + RayCastFlags.DontCheckRagdoll + RayCastFlags.DontCheckWater
+		+ RayCastFlags.DontCheckPhantoms
+	---@cast s_Flags RayCastFlags
+	local s_Dir = (p_Enemy - p_Point)
+	s_Dir.y = 0
+	local s_Length = math.max(1.0, math.sqrt(s_Dir.x * s_Dir.x + s_Dir.z * s_Dir.z))
+	local s_Step = Vec3(s_Dir.x / s_Length * 4.0, 0, s_Dir.z / s_Length * 4.0) -- the obstacle is within 4 m
+	local s_Low = RaycastManager:CollisionRaycast(p_Point + Vec3(0, 0.8, 0), p_Point + s_Step + Vec3(0, 0.8, 0), 1, 0, s_Flags)
+	if s_Low == nil or s_Low[1] == nil then return false end
+	local s_High = RaycastManager:CollisionRaycast(p_Point + Vec3(0, 1.6, 0), p_Point + s_Step + Vec3(0, 1.6, 0), 1, 0, s_Flags)
+	return s_High == nil or s_High[1] == nil
+end
+
+---The enemies the squad sees right now: positions, and the players (for suppression).
+local function _Sightings(p_Team, p_Alive)
+	local s_Positions, s_Players = {}, {}
+	for _, l_Bot in ipairs(p_Alive) do
+		local s_Target = l_Bot._ShootPlayer
+		if s_Target ~= nil and s_Target.soldier ~= nil and s_Target.teamId ~= p_Team then
+			local s_Pos = s_Target.soldier.worldTransform.trans
+			if _Pos(l_Bot):Distance(s_Pos) <= CONTACT_RANGE then
+				s_Positions[#s_Positions + 1] = s_Pos:Clone()
+				s_Players[s_Target.id] = s_Target
+			end
+		end
+	end
+	return s_Positions, s_Players
+end
+
+local function _Centroid(p_Positions)
+	local s_X, s_Y, s_Z = 0, 0, 0
+	for _, l_Pos in ipairs(p_Positions) do s_X, s_Y, s_Z = s_X + l_Pos.x, s_Y + l_Pos.y, s_Z + l_Pos.z end
+	local s_N = math.max(1, #p_Positions)
+	return Vec3(s_X / s_N, s_Y / s_N, s_Z / s_N)
+end
+
+---A cover point for p_Bot against p_Enemy: the closest mesh point within COVER_SEARCH with cover that a raycast
+---confirms, at most p_Budget raycast pairs. nil = stay where you are.
+local function _CoverFor(p_Bot, p_Enemy, p_Budget)
+	local s_Mesh = require('NavZones'):GetMesh()
+	if s_Mesh == nil or s_Mesh.Grid == nil then return nil, p_Budget end
+	local s_Here = _Pos(p_Bot)
+	local s_Candidates = {}
+	for _, l_Index in ipairs(require('NavZones'):PointsAround(s_Mesh, s_Here, COVER_SEARCH)) do
+		local s_Point = s_Mesh.Points[l_Index]
+		if s_Point ~= nil and (s_Point.Cover or 0) > 0 and math.abs(s_Point.Position.y - s_Here.y) < 3.0 then
+			local s_D = _Flat(s_Here, s_Point.Position)
+			-- not beyond the enemy, not farther from it than we are plus a little
+			if s_D <= COVER_SEARCH and _Flat(s_Point.Position, p_Enemy) <= _Flat(s_Here, p_Enemy) + 6.0 and _Flat(s_Point.Position, p_Enemy) > 6.0 then
+				s_Candidates[#s_Candidates + 1] = { Index = l_Index, Distance = s_D - (s_Point.Cover or 0) * 0.5 }
+			end
+		end
+	end
+	table.sort(s_Candidates, function(a, b) return a.Distance < b.Distance end)
+	for _, l_Candidate in ipairs(s_Candidates) do
+		if p_Budget <= 0 then break end
+		p_Budget = p_Budget - 1
+		local s_Position = s_Mesh.Points[l_Candidate.Index].Position
+		if _IsCoverAgainst(s_Position, p_Enemy) then return s_Position, p_Budget end
+	end
+	return nil, p_Budget
+end
+
+---A point beside the enemy for the flank: FLANK_OFFSET to the side (the side with a mesh point).
+local function _FlankPoint(p_From, p_Enemy)
+	local s_Mesh = require('NavZones'):GetMesh()
+	local s_Dx, s_Dz = p_Enemy.x - p_From.x, p_Enemy.z - p_From.z
+	local s_Len = math.max(1.0, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
+	s_Dx, s_Dz = s_Dx / s_Len, s_Dz / s_Len
+	local s_Sides = MathUtils:GetRandomInt(0, 1) == 1 and { 1, -1 } or { -1, 1 }
+	for _, l_Side in ipairs(s_Sides) do
+		local s_Point = Vec3(p_Enemy.x - s_Dz * FLANK_OFFSET * l_Side, p_Enemy.y, p_Enemy.z + s_Dx * FLANK_OFFSET * l_Side)
+		if s_Mesh == nil then return s_Point end
+		local s_Closest = require('NavZones'):Closest(s_Mesh, s_Point)
+		if s_Closest ~= nil and _Flat(s_Mesh.Points[s_Closest].Position, s_Point) < 12.0 then
+			return s_Mesh.Points[s_Closest].Position:Clone()
+		end
+	end
+	return nil
+end
+
+---Runs the contact drill when the squad is in contact. true = the drill owns the squad this tick.
+function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
+	local s_Positions, s_Players = _Sightings(p_State.Team, p_Alive)
+	local s_Contact = p_State.Contact
+	if #s_Positions > 0 then
+		local s_Enemy = _Centroid(s_Positions)
+		if s_Contact == nil then
+			s_Contact = { Since = p_Now, Roles = {}, Cover = {}, Flank = {}, Suppress = {} }
+			p_State.Contact = s_Contact
+			m_Logger:Write(string.format('squad %d/%d: CONTACT %d enemies at (%d, %d), %d of us', p_State.Team, p_State.Squad,
+				#s_Positions, math.floor(s_Enemy.x), math.floor(s_Enemy.z), #p_Alive))
+			Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'contact',
+				string.format('contact, %d enemies', #s_Positions), s_Enemy.x, s_Enemy.y, s_Enemy.z)
+		end
+		s_Contact.Enemy = s_Enemy
+		s_Contact.Players = s_Players
+		s_Contact.LastSeen = p_Now
+	elseif s_Contact == nil then
+		return false
+	elseif p_Now - s_Contact.LastSeen > CONTACT_MEMORY then
+		-- over: everybody back to the leader, then on with the objective
+		m_Logger:Write(string.format('squad %d/%d: contact over after %d s, regrouping', p_State.Team, p_State.Squad, math.floor(p_Now - s_Contact.Since)))
+		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'clear', 'contact over, regrouping', 0, 0, 0)
+		for _, l_Bot in ipairs(p_Alive) do
+			if l_Bot ~= p_Leader then _Unfollow(p_State, l_Bot) end
+		end
+		p_State.Contact = nil
+		p_State.Placed = {}
+		p_State.MovedAt = nil
+		if p_State.Phase == 'move' or p_State.Phase == 'engage' then
+			p_State.Phase = 'gather'
+			p_State.GatherSince = p_Now
+		end
+		return false
+	end
+
+	local s_Enemy = s_Contact.Enemy
+	local s_Care = p_State.Care
+	-- roles: leader and automatic rifleman = base of fire; the others = manoeuvre (with fewer than 3, all fire)
+	local s_Fire, s_Move = {}, {}
+	for _, l_Bot in ipairs(p_Alive) do
+		if not (s_Care and s_Care.Carer == l_Bot) then
+			local s_Kit = _Kit(l_Bot):lower()
+			if l_Bot == p_Leader or s_Kit:find('automatic') or #p_Alive < 3 then
+				s_Fire[#s_Fire + 1] = l_Bot
+			else
+				s_Move[#s_Move + 1] = l_Bot
+			end
+		end
+	end
+	if #s_Move == 1 and #s_Fire > 2 then s_Move[2] = table.remove(s_Fire) end -- a pair flanks, never one alone
+
+	local s_Budget = RAYS_PER_TICK
+	for _, l_Bot in ipairs(s_Fire) do
+		local s_Id = l_Bot.m_Player.id
+		local s_Cover = s_Contact.Cover[s_Id]
+		if s_Cover == nil or p_Now - s_Cover.At > COVER_RECHECK then
+			local s_Point
+			s_Point, s_Budget = _CoverFor(l_Bot, s_Enemy, s_Budget)
+			s_Contact.Cover[s_Id] = { At = p_Now, Point = s_Point }
+			_Unfollow(p_State, l_Bot)
+			if s_Point ~= nil and _Flat(_Pos(l_Bot), s_Point) > 1.5 then
+				if not _Walk(l_Bot, 'cover', s_Point) then _Hold(l_Bot, 'cover') end
+			else
+				_Hold(l_Bot, 'cover')
+			end
+		end
+		-- covering fire: lost the target, keep the enemy's last known position under fire for a burst
+		if l_Bot._ShootPlayer == nil then
+			local s_Burst = s_Contact.Suppress[s_Id]
+			if s_Burst == nil then
+				for _, l_Player in pairs(s_Contact.Players or {}) do
+					if l_Player.soldier ~= nil and l_Bot:ShootAt(l_Player, true) then
+						s_Contact.Suppress[s_Id] = p_Now
+						break
+					end
+				end
+			elseif p_Now - s_Burst > SUPPRESS_BURST then
+				l_Bot:AbortAttack()
+				s_Contact.Suppress[s_Id] = nil
+			end
+		else
+			s_Contact.Suppress[s_Id] = nil
+		end
+	end
+
+	-- the manoeuvre element: first to a point beside the enemy, then onto it; the second follows the first
+	local s_Lead = s_Move[1]
+	if s_Lead ~= nil then
+		local s_Flank = s_Contact.Flank
+		if s_Flank.Point == nil or p_Now - (s_Flank.At or 0) > 25.0 then
+			s_Flank.Point = _FlankPoint(_Pos(s_Lead), s_Enemy)
+			s_Flank.At = p_Now
+			s_Flank.Stage = 'flank'
+			_Unfollow(p_State, s_Lead)
+			if s_Flank.Point == nil or not _Walk(s_Lead, 'flank', s_Flank.Point) then
+				s_Flank.Stage = 'assault'
+				_Walk(s_Lead, 'assault', s_Enemy)
+			end
+		elseif s_Flank.Stage == 'flank' and _Flat(_Pos(s_Lead), s_Flank.Point) < 6.0 then
+			s_Flank.Stage = 'assault'
+			_Walk(s_Lead, 'assault', s_Enemy)
+			m_Logger:Write(string.format('squad %d/%d: %s assaults from the flank', p_State.Team, p_State.Squad, s_Lead.m_Player.name))
+		end
+		for l_Index = 2, #s_Move do
+			_Follow(self, p_State, s_Move[l_Index], s_Lead)
+		end
+	end
+	return true
+end
+
 -- ─── the squad leader's update ──────────────────────────────────────────────
 
 function SquadLeaderAI:_Leader(p_State, p_Alive)
@@ -368,6 +580,11 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	-- the leader never does care tasks itself unless it is the only one; care runs beside the phase
 	self:_Care(p_State, s_Leader, s_All, s_Alive, p_Now)
 	s_Care = p_State.Care
+
+	-- in contact the drill owns the squad (not while holding in main: RM's PreGame)
+	if p_State.Phase ~= 'hold' and self:_Contact(p_State, s_Leader, s_Alive, p_Now) then
+		return
+	end
 
 	if p_State.Phase == 'hold' then
 		for _, l_Bot in ipairs(s_Alive) do
@@ -508,8 +725,8 @@ function SquadLeaderAI:OnEngineUpdate(p_DeltaTime)
 					if g_BotStates ~= nil and l_Bot.m_ActiveState == g_BotStates.States.Attacking then s_Attacking = s_Attacking + 1 end
 					if l_Bot._Shoot == false then s_NoShoot = s_NoShoot + 1 end
 				end
-				m_Logger:Write(string.format('squad %d/%d %s %s -> (%d, %d) %d/%d alive, leader %s at %s, %s way-points%s, targets %d attacking %d noshoot %d',
-					l_State.Team, l_State.Squad, tostring(l_State.Phase), tostring(l_State.Objective.kind),
+				m_Logger:Write(string.format('squad %d/%d %s%s %s -> (%d, %d) %d/%d alive, leader %s at %s, %s way-points%s, targets %d attacking %d noshoot %d',
+					l_State.Team, l_State.Squad, tostring(l_State.Phase), l_State.Contact and '+CONTACT' or '', tostring(l_State.Objective.kind),
 					math.floor(l_State.Objective.x), math.floor(l_State.Objective.z), #s_Alive, #s_All,
 					s_Leader and s_Leader.m_Player.name or '-',
 					s_Where and string.format('(%d, %d, %d)', math.floor(s_Where.x), math.floor(s_Where.y), math.floor(s_Where.z)) or '-',
