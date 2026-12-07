@@ -94,21 +94,54 @@ local function _Ground(p_X, p_Y, p_Z)
 	return nil
 end
 
----Way-points from the bot to p_End over the nav-mesh; nil + reason when there is no route.
+local OFF_TARGET = 25.0 -- metres: past this the bot walks to the closest reachable point and stops there
+
+---The mesh point closest to p_Position among the points of one connected part. The mesh falls apart into
+---parts (Mesh.Part[point]) and a route only exists inside one, so the geometrically closest point to a
+---click is often unreachable for the bot (another part: a roof, the carrier, a fenced yard).
+local function _ClosestInPart(p_Mesh, p_Part, p_Position)
+	local s_Best, s_BestDistance = nil, math.huge
+	local s_X, s_Y, s_Z = p_Position.x, p_Position.y, p_Position.z
+	for l_Index, l_Point in ipairs(p_Mesh.Points) do
+		if p_Mesh.Part[l_Index] == p_Part then
+			local s_Distance = (l_Point.X - s_X) ^ 2 + ((l_Point.Y - s_Y) * 2.0) ^ 2 + (l_Point.Z - s_Z) ^ 2
+			if s_Distance < s_BestDistance then
+				s_Best, s_BestDistance = l_Index, s_Distance
+			end
+		end
+	end
+	return s_Best
+end
+
+---Way-points from the bot to p_End over the nav-mesh, the end actually reached (p_End, or the closest
+---reachable mesh point to it), and a note; nil + reason when there is no route.
 local function _Route(p_Bot, p_End)
 	local s_Mesh = m_NavZones:GetMesh()
-	if s_Mesh == nil then return nil, 'no nav-mesh on this level' end
-	local s_From = m_NavZones:Closest(s_Mesh, p_Bot.m_Player.soldier.worldTransform.trans)
-	local s_To = m_NavZones:Closest(s_Mesh, p_End)
-	if s_From == nil or s_To == nil then return nil, 'no nav-mesh near the bot or the target' end
+	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no nav-mesh on this level' end
+	-- where the bot is on the mesh: its own zone state when it walks the mesh, else the closest point
+	local s_From = nil
+	if p_Bot.m_Zone ~= nil and p_Bot.m_Zone.Zone == s_Mesh then s_From = p_Bot.m_Zone.Point end
+	if s_From == nil then s_From = m_NavZones:Closest(s_Mesh, p_Bot.m_Player.soldier.worldTransform.trans) end
+	if s_From == nil then return nil, 'the bot is not near the nav-mesh' end
+
+	local s_To = _ClosestInPart(s_Mesh, s_Mesh.Part[s_From], p_End)
+	if s_To == nil then return nil, 'nothing reachable from where the bot is' end
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed)
 	if s_Route == nil then return nil, 'no route over the nav-mesh' end
+
 	local s_Points = {}
 	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
 		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = l_Point.Position }
 	end
-	s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = p_End }
-	return s_Points
+	local s_Last = s_Mesh.Points[s_To]
+	local s_Reach = Vec3(s_Last.X, s_Last.Y, s_Last.Z)
+	local s_Off = math.sqrt((s_Reach.x - p_End.x) ^ 2 + (s_Reach.z - p_End.z) ^ 2)
+	if s_Off <= OFF_TARGET then
+		-- the target itself is on open ground next to the mesh: finish the last metres straight
+		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = p_End }
+		return s_Points, p_End, nil
+	end
+	return s_Points, s_Reach, string.format('closest reachable point is %d m from the target', math.floor(s_Off))
 end
 
 ---Take the bot off its own movement and onto p_Points (empty = hold where it is).
@@ -200,17 +233,19 @@ function CommanderExecutor:_Start(p_Order)
 	local s_Now = m_Utilities:GetTime()
 	local s_State = { Id = s_Id, Kind = p_Order.kind, Bots = {}, Started = s_Now }
 	local s_Failures = {}
+	local s_ShortNote = nil
 	for l_Index, l_Bot in ipairs(s_Bots) do
 		local s_Angle = (l_Index - 1) / #s_Bots * 2 * math.pi
 		local s_End = s_Centre
 		if #s_Bots > 1 then s_End = s_Centre + Vec3(math.cos(s_Angle) * SPREAD, 0, math.sin(s_Angle) * SPREAD) end
-		local s_Points, s_Why = _Route(l_Bot, s_End)
+		local s_Points, s_Reach, s_Note = _Route(l_Bot, s_End)
 		if s_Points == nil then
-			s_Failures[#s_Failures + 1] = s_Why
+			s_Failures[#s_Failures + 1] = s_Reach -- the reason
 		else
 			_Command(l_Bot, s_Id, s_Points)
 			local s_Here = l_Bot.m_Player.soldier.worldTransform.trans:Clone()
-			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_End, Anchor = s_Here, AnchorTime = s_Now }
+			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Anchor = s_Here, AnchorTime = s_Now }
+			s_ShortNote = s_ShortNote or s_Note
 		end
 	end
 
@@ -219,6 +254,7 @@ function CommanderExecutor:_Start(p_Order)
 	end
 	self.m_Orders[s_Id] = s_State
 	local s_Note = #s_State.Bots .. ' bots en route'
+	if s_ShortNote ~= nil then s_Note = s_Note .. ' (' .. s_ShortNote .. ')' end
 	if #s_Failures > 0 then s_Note = s_Note .. ', ' .. #s_Failures .. ' without a route (' .. s_Failures[1] .. ')' end
 	_Status(s_Id, 'executing', s_Note)
 end
