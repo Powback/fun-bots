@@ -381,6 +381,8 @@ Registry = {
 	},
 	-- Bot spawning.
 	BOT_SPAWN = {
+		-- Spawn the bots with no human on the server (bots-only matches). The same effect as DEBUG_BRIDGE, without its traffic.
+		BOTS_WITHOUT_PLAYERS = false,
 		-- use new bots for every rounds or keep old ones
 		KEEP_BOTS_ON_NEW_ROUND = true,
 		-- Time between a level loading and the first bot spawning.

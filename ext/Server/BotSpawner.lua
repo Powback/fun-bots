@@ -584,7 +584,11 @@ function BotSpawner:UpdateBotAmountAndTeam()
 	-- player isn't there, so it takes no place of a bot (the other team had one bot more in all tests).
 	-- Not on TDM: creating a bot-player (PlayerManager:CreatePlayer) on a TDM-server without a real player crashes it
 	-- (debug command "tdm_bots" to try anyway).
-	if s_PlayerCount == 0 and m_DebugBridge:IsEnabled() and (not Globals.IsTdm or m_DebugBridge.m_TdmBots) then
+	-- Registry.BOT_SPAWN.BOTS_WITHOUT_PLAYERS does the same for bots-only matches (the commander), without the debug-bridge
+	-- and its HTTP traffic (its retries against a dead URL share VU's HTTP worker threads with the commander bridge,
+	-- and that pool has crashed the server under load).
+	if s_PlayerCount == 0 and (Registry.BOT_SPAWN.BOTS_WITHOUT_PLAYERS or m_DebugBridge:IsEnabled())
+		and (not Globals.IsTdm or m_DebugBridge.m_TdmBots) then
 		s_CountPlayers[s_PlayerTeam] = 1
 		s_PlayerCount = 1
 	end
