@@ -56,8 +56,17 @@ local function _Status(p_Id, p_Status, p_Note)
 	Events:Dispatch('RMCommander:OrderStatus', p_Id, p_Status, p_Note or '')
 end
 
+---Order ids cross the mod boundary as numbers that may arrive as floats (15.0): as a table key Lua turns
+---15.0 into 15, in a string it stays "15.0". Normalise once, everywhere, or a bot tagged "rmc15.0" never
+---matches its own order 15 again.
+local function _Id(p_Id)
+	local s_Number = tonumber(p_Id)
+	if s_Number == nil then return nil end
+	return math.tointeger(s_Number) or math.floor(s_Number)
+end
+
 local function _CommandId(p_OrderId)
-	return 'rmc' .. tostring(p_OrderId)
+	return 'rmc' .. string.format('%d', _Id(p_OrderId))
 end
 
 ---Live bots an order is for, and how many bots it named before filtering out the dead.
@@ -94,7 +103,8 @@ local function _Ground(p_X, p_Y, p_Z)
 	return nil
 end
 
-local OFF_TARGET = 25.0 -- metres: past this the bot walks to the closest reachable point and stops there
+local OFF_TARGET = 25.0  -- metres: past this the bot walks to the closest reachable point and stops there
+local START_RANGE = 40.0 -- metres around the bot searched for a way onto the mesh
 
 ---The mesh point closest to p_Position among the points of one connected part. The mesh falls apart into
 ---parts (Mesh.Part[point]) and a route only exists inside one, so the geometrically closest point to a
@@ -118,13 +128,38 @@ end
 local function _Route(p_Bot, p_End)
 	local s_Mesh = m_NavZones:GetMesh()
 	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no nav-mesh on this level' end
-	-- where the bot is on the mesh: its own zone state when it walks the mesh, else the closest point
-	local s_From = nil
-	if p_Bot.m_Zone ~= nil and p_Bot.m_Zone.Zone == s_Mesh then s_From = p_Bot.m_Zone.Point end
-	if s_From == nil then s_From = m_NavZones:Closest(s_Mesh, p_Bot.m_Player.soldier.worldTransform.trans) end
-	if s_From == nil then return nil, 'the bot is not near the nav-mesh' end
+	-- Where the bot gets onto the mesh. The single closest point can be a little island (a few points in a
+	-- yard), so look at every part with a point within START_RANGE of the bot and take the part that gets
+	-- closest to the target; the bot walks the last metres to that part's nearest point.
+	local s_Here = p_Bot.m_Player.soldier.worldTransform.trans
+	local s_Candidates = {} -- part -> nearest point of that part to the bot
+	local s_Best = {}       -- part -> distance²
+	for l_Index, l_Point in ipairs(s_Mesh.Points) do
+		local s_Distance = (l_Point.X - s_Here.x) ^ 2 + ((l_Point.Y - s_Here.y) * 2.0) ^ 2 + (l_Point.Z - s_Here.z) ^ 2
+		if s_Distance <= START_RANGE * START_RANGE then
+			local s_Part = s_Mesh.Part[l_Index]
+			if s_Part ~= nil and s_Distance < (s_Best[s_Part] or math.huge) then
+				s_Candidates[s_Part], s_Best[s_Part] = l_Index, s_Distance
+			end
+		end
+	end
+	if next(s_Candidates) == nil then
+		local s_Closest = m_NavZones:Closest(s_Mesh, s_Here)
+		if s_Closest == nil then return nil, 'the bot is not near the nav-mesh' end
+		s_Candidates[s_Mesh.Part[s_Closest]] = s_Closest
+	end
 
-	local s_To = _ClosestInPart(s_Mesh, s_Mesh.Part[s_From], p_End)
+	local s_From, s_To, s_ToDistance = nil, nil, math.huge
+	for l_Part, l_Start in pairs(s_Candidates) do
+		local l_End = _ClosestInPart(s_Mesh, l_Part, p_End)
+		if l_End ~= nil then
+			local l_Point = s_Mesh.Points[l_End]
+			local l_Distance = (l_Point.X - p_End.x) ^ 2 + (l_Point.Z - p_End.z) ^ 2
+			if l_Distance < s_ToDistance then
+				s_From, s_To, s_ToDistance = l_Start, l_End, l_Distance
+			end
+		end
+	end
 	if s_To == nil then return nil, 'nothing reachable from where the bot is' end
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed)
 	if s_Route == nil then return nil, 'no route over the nav-mesh' end
@@ -178,12 +213,12 @@ function CommanderExecutor:OnOrder(p_Order)
 	local s_Ok, s_Error = pcall(self._Start, self, p_Order)
 	if not s_Ok then
 		m_Logger:Error('order ' .. tostring(p_Order and p_Order.id) .. ': ' .. tostring(s_Error))
-		_Status(p_Order and p_Order.id, 'failed', 'executor error: ' .. tostring(s_Error))
+		_Status(p_Order and _Id(p_Order.id), 'failed', 'executor error: ' .. tostring(s_Error))
 	end
 end
 
 function CommanderExecutor:_Start(p_Order)
-	local s_Id = p_Order.id
+	local s_Id = _Id(p_Order.id)
 	local s_Bots, s_Total = _BotsFor(p_Order)
 	if #s_Bots == 0 then
 		local s_Why = 'all of its bots are dead'
@@ -256,10 +291,12 @@ function CommanderExecutor:_Start(p_Order)
 	local s_Note = #s_State.Bots .. ' bots en route'
 	if s_ShortNote ~= nil then s_Note = s_Note .. ' (' .. s_ShortNote .. ')' end
 	if #s_Failures > 0 then s_Note = s_Note .. ', ' .. #s_Failures .. ' without a route (' .. s_Failures[1] .. ')' end
+	m_Logger:Write('order ' .. tostring(s_Id) .. ' ' .. p_Order.kind .. ': ' .. s_Note)
 	_Status(s_Id, 'executing', s_Note)
 end
 
 function CommanderExecutor:OnCancel(p_Id)
+	p_Id = _Id(p_Id)
 	-- free every bot still carrying it, including ones from a finished move that now hold
 	for _, l_Bot in ipairs(m_BotManager:GetBots()) do _Release(l_Bot, p_Id) end
 	self.m_Orders[p_Id] = nil
@@ -286,6 +323,9 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 			elseif s_Soldier == nil or not _Carries(s_Bot, l_Id) then
 				l_Entry.Lost = true -- died (a respawn clears _RemoteWalk) or taken by another order
 				s_Lost = s_Lost + 1
+				m_Logger:Write(string.format('order %s: lost %s (soldier=%s remoteWalk=%s)', tostring(l_Id),
+					tostring(s_Bot.m_Player and s_Bot.m_Player.name), tostring(s_Soldier ~= nil),
+					tostring(s_Bot._RemoteWalk and s_Bot._RemoteWalk.CommandId)))
 			elseif l_Entry.Arrived then
 				s_Arrived = s_Arrived + 1
 			else
