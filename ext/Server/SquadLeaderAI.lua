@@ -46,6 +46,10 @@ local COVER_RECHECK = 10.0     -- seconds before a base-of-fire bot looks for be
 local FLANK_OFFSET = 28.0      -- metres beside the enemy the manoeuvre element goes to first
 local SUPPRESS_BURST = 5.0     -- seconds a base-of-fire bot keeps firing at a position it lost sight of
 local RAYS_PER_TICK = 6        -- cover raycasts per squad and tick
+local CONTACT_MAX = 50.0       -- seconds a contact may hold the squad before it pushes on (no stand-offs: two
+                               -- squads in cover facing each other froze a whole front for 15 minutes)
+local CONTACT_COOLDOWN = 40.0  -- seconds after a contact ended before a new one may start the drill
+local CONTACT_NEAR_OBJECTIVE = 70.0 -- metres: this close to the objective the fight is the objective (no drill)
 local RIDE_MIN_DISTANCE = 280.0 -- metres: farther objectives are worth a vehicle
 local RIDE_VEHICLE_RANGE = 160.0 -- metres: a transport this close to the leader is taken
 local RIDE_DISMOUNT = 70.0     -- metres from the objective the squad gets out
@@ -341,6 +345,20 @@ end
 function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	local s_Positions, s_Players = _Sightings(p_State.Team, p_Alive)
 	local s_Contact = p_State.Contact
+	-- next to the objective the fight IS the objective: the engage ring and fun-bots' own attacking do it
+	if s_Contact == nil and p_State.Objective ~= nil
+		and _Flat(_Pos(p_Leader), Vec3(p_State.Objective.x, p_State.Objective.y, p_State.Objective.z)) < CONTACT_NEAR_OBJECTIVE then
+		return false
+	end
+	if #s_Positions > 0 and s_Contact == nil and p_Now < (p_State.ContactCooldown or 0) then
+		return false
+	end
+	-- a contact that lasted CONTACT_MAX ends as if the enemy were gone: the squad pushes on
+	if s_Contact ~= nil and p_Now - s_Contact.Since > CONTACT_MAX then
+		s_Positions = {}
+		s_Contact.LastSeen = -1e9
+		s_Contact.TimedOut = true
+	end
 	if #s_Positions > 0 then
 		local s_Enemy = _Centroid(s_Positions)
 		if s_Contact == nil then
@@ -358,12 +376,16 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 		return false
 	elseif p_Now - s_Contact.LastSeen > CONTACT_MEMORY then
 		-- over: everybody back to the leader, then on with the objective
-		m_Logger:Write(string.format('squad %d/%d: contact over after %d s, regrouping', p_State.Team, p_State.Squad, math.floor(p_Now - s_Contact.Since)))
-		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'clear', 'contact over, regrouping', 0, 0, 0)
+		m_Logger:Write(string.format('squad %d/%d: contact %s after %d s, pushing on', p_State.Team, p_State.Squad,
+			s_Contact.TimedOut and 'held too long' or 'over', math.floor(p_Now - s_Contact.Since)))
+		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'clear',
+			s_Contact.TimedOut and 'pushing through' or 'contact over, moving on', 0, 0, 0)
 		for _, l_Bot in ipairs(p_Alive) do
 			if l_Bot ~= p_Leader then _Unfollow(p_State, l_Bot) end
+			if l_Bot._ShootPlayer == nil then pcall(function() l_Bot:AbortAttack() end) end
 		end
 		p_State.Contact = nil
+		p_State.ContactCooldown = p_Now + CONTACT_COOLDOWN
 		p_State.Placed = {}
 		p_State.MovedAt = nil
 		if p_State.Phase == 'move' or p_State.Phase == 'engage' then
@@ -446,6 +468,12 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 			s_Flank.Stage = 'assault'
 			_Walk(s_Lead, 'assault', s_Enemy)
 			m_Logger:Write(string.format('squad %d/%d: %s assaults from the flank', p_State.Team, p_State.Squad, s_Lead.m_Player.name))
+		elseif s_Flank.Stage == 'assault' and _Flat(_Pos(s_Lead), s_Enemy) < 10.0 then
+			-- the assault is on the position: the base of fire moves up, the contact is over next tick
+			s_Flank.Stage = 'done'
+			for _, l_Bot in ipairs(s_Fire) do _Walk(l_Bot, 'moveup', s_Enemy) end
+			s_Contact.Since = p_Now - CONTACT_MAX - 1.0
+			m_Logger:Write(string.format('squad %d/%d: position taken, moving up', p_State.Team, p_State.Squad))
 		end
 		for l_Index = 2, #s_Move do
 			_Follow(self, p_State, s_Move[l_Index], s_Lead)
