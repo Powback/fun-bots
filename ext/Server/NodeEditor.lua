@@ -1257,6 +1257,20 @@ function NodeEditor:OnLevelLoaded(p_LevelName, p_GameMode, p_CustomGameMode)
 		if p_LevelName == 'XP4_Rubble' and p_GameMode == 'ConquestAssaultLarge0' then
 			s_GameModeToLoad = 'ConquestAssaultSmall0' -- Paths are the same.
 		end
+
+		-- Custom game modes from other mods (RealityMod's AdvanceAndSecureStd, SkirmishStd, ...) have no
+		-- paths of their own. Fall back to the level's conquest paths: they cover the same terrain, so
+		-- the bots can still move around instead of not spawning at all.
+		if not m_NodeCollection:IsMapAvailable(p_LevelName, s_GameModeToLoad) then
+			for _, l_FallbackGameMode in ipairs({ 'ConquestLarge0', 'ConquestAssaultLarge0', 'ConquestSmall0',
+				'ConquestAssaultSmall0' }) do
+				if m_NodeCollection:IsMapAvailable(p_LevelName, l_FallbackGameMode) then
+					self:Log(nil, 'No paths for %s %s, using %s', p_LevelName, p_GameMode, l_FallbackGameMode)
+					s_GameModeToLoad = l_FallbackGameMode
+					break
+				end
+			end
+		end
 	end
 
 	m_NodeCollection:StartLoad(p_LevelName, s_GameModeToLoad)
