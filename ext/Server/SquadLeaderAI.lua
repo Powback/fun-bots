@@ -427,8 +427,14 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	local s_Lead = s_Move[1]
 	if s_Lead ~= nil then
 		local s_Flank = s_Contact.Flank
-		if s_Flank.Point == nil or p_Now - (s_Flank.At or 0) > 25.0 then
+		-- a new flank point only at the start, or when the enemy moved a good way (not every few seconds: the pair
+		-- never got anywhere), or when the assault is done and the enemy is still there
+		local s_Replan = s_Flank.Point == nil
+			or (s_Flank.Enemy ~= nil and _Flat(s_Flank.Enemy, s_Enemy) > 30.0 and p_Now - (s_Flank.At or 0) > 10.0)
+			or (s_Flank.Stage == 'assault' and p_Now - (s_Flank.At or 0) > 40.0)
+		if s_Replan then
 			s_Flank.Point = _FlankPoint(_Pos(s_Lead), s_Enemy)
+			s_Flank.Enemy = s_Enemy:Clone()
 			s_Flank.At = p_Now
 			s_Flank.Stage = 'flank'
 			_Unfollow(p_State, s_Lead)
