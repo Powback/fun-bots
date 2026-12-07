@@ -281,6 +281,27 @@ function CommanderExecutor:RouteBot(p_Bot, p_End)
 	return s_Points, s_Reach, s_Note
 end
 
+---A route for the vehicle p_Bot drives, over the vehicle mesh (the bake's drivable ground), to the drivable point
+---closest to p_End. nil + reason without one.
+function CommanderExecutor:RouteVehicle(p_Bot, p_End)
+	local s_Mesh = m_NavZones:GetVehicleMesh()
+	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no vehicle mesh on this level' end
+	local s_Vehicle = p_Bot.m_Player and p_Bot.m_Player.controlledControllable
+	if s_Vehicle == nil then return nil, 'not in a vehicle' end
+	local s_Here = s_Vehicle.transform.trans
+	local s_From = m_NavZones:Closest(s_Mesh, s_Here)
+	local s_To = m_NavZones:Closest(s_Mesh, p_End)
+	if s_From == nil or s_To == nil then return nil, 'off the vehicle mesh' end
+	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed)
+	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
+	local s_Points = {}
+	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
+		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = l_Point.Position }
+	end
+	local s_Last = s_Mesh.Points[s_To]
+	return s_Points, Vec3(s_Last.X, s_Last.Y, s_Last.Z), nil
+end
+
 ---Walk one bot along points (empty = hold), tagged so the bot's own movement stays off (RemoteWalk).
 function CommanderExecutor:CommandBot(p_Bot, p_Tag, p_Points)
 	p_Bot._TargetPoint = nil

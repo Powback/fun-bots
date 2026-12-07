@@ -46,6 +46,12 @@ local COVER_RECHECK = 10.0     -- seconds before a base-of-fire bot looks for be
 local FLANK_OFFSET = 28.0      -- metres beside the enemy the manoeuvre element goes to first
 local SUPPRESS_BURST = 5.0     -- seconds a base-of-fire bot keeps firing at a position it lost sight of
 local RAYS_PER_TICK = 6        -- cover raycasts per squad and tick
+local RIDE_MIN_DISTANCE = 280.0 -- metres: farther objectives are worth a vehicle
+local RIDE_VEHICLE_RANGE = 90.0 -- metres: a transport this close to the leader is taken
+local RIDE_DISMOUNT = 70.0     -- metres from the objective the squad gets out
+local MOUNT_TIMEOUT = 45.0     -- seconds to get everybody aboard before leaving the stragglers
+local RIDE_STUCK = 20.0        -- seconds without progress: get out and walk
+local RIDE_RETRY = 120.0       -- seconds before a squad looks for a vehicle again after giving one up
 
 local KIT_ROLES = { 'Medic', 'AutomaticRifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
 
@@ -442,6 +448,145 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	return true
 end
 
+-- ─── vehicles ───────────────────────────────────────────────────────────────
+--
+-- A long way to the objective and a transport standing near the squad: the leader drives, the squad rides,
+-- everybody gets out RIDE_DISMOUNT short of the objective and the foot drill goes on. Driving = the executor's
+-- route over the vehicle mesh, followed by fun-bots' remote drive (VehicleMovement:_UpdateRemoteDrive).
+
+---@type Vehicles
+local m_Vehicles = require('Vehicles')
+
+---A transport the squad can take: the closest usable vehicle of the team within RIDE_VEHICLE_RANGE of the leader,
+---not an aircraft, with a seat for the driver and room for at least one more.
+local function _TransportNear(p_Team, p_Position)
+	if g_GameDirector == nil then return nil end
+	local s_Best, s_BestDistance = nil, RIDE_VEHICLE_RANGE
+	for _, l_Entity in ipairs(g_GameDirector:GetSpawnableVehicle(p_Team) or {}) do
+		local s_Ok, s_Distance = pcall(function() return l_Entity.transform.trans:Distance(p_Position) end)
+		if s_Ok and s_Distance < s_BestDistance then
+			local s_Data = m_Vehicles:GetVehicleByEntity(l_Entity)
+			if s_Data ~= nil and not m_Vehicles:IsAirVehicle(s_Data) and l_Entity.entryCount >= 2
+				and l_Entity:GetPlayerInEntry(0) == nil then
+				s_Best, s_BestDistance = l_Entity, s_Distance
+			end
+		end
+	end
+	return s_Best
+end
+
+local function _InVehicle(p_Bot)
+	return p_Bot.m_Player ~= nil and p_Bot.m_Player.soldier ~= nil and p_Bot.m_Player.controlledControllable ~= nil
+		and p_Bot.m_Player.controlledControllable ~= p_Bot.m_Player.soldier
+end
+
+---Runs the vehicle phases. true = the squad is mounting, riding or dismounting this tick.
+function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
+	local s_Ride = p_State.Ride
+	if s_Ride == nil then
+		-- worth it? a long way, a transport near, not just given one up, and nobody in contact
+		if (p_State.Phase ~= 'gather' and p_State.Phase ~= 'move') or p_State.Contact ~= nil then return false end
+		if p_Now < (p_State.RideBlockedUntil or 0) or p_Now - (p_State.RideChecked or 0) < 10.0 then return false end
+		p_State.RideChecked = p_Now
+		local s_LeaderPos = _Pos(p_Leader)
+		if _Flat(s_LeaderPos, p_Target) < RIDE_MIN_DISTANCE or #p_Alive < 2 then return false end
+		local s_Entity = _TransportNear(p_State.Team, s_LeaderPos)
+		if s_Entity == nil then return false end
+		p_State.Ride = { Entity = s_Entity, Since = p_Now, Stage = 'mount', Seated = {}, Walked = {} }
+		m_Logger:Write(string.format('squad %d/%d: mounting a vehicle %d m away for the %d m to the objective', p_State.Team, p_State.Squad,
+			math.floor(s_Entity.transform.trans:Distance(s_LeaderPos)), math.floor(_Flat(s_LeaderPos, p_Target))))
+		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'mount', 'mounting up', s_LeaderPos.x, s_LeaderPos.y, s_LeaderPos.z)
+		return true
+	end
+
+	local s_Entity = s_Ride.Entity
+	local s_Ok, s_VehiclePos = pcall(function() return s_Entity.transform.trans:Clone() end)
+	if not s_Ok or s_VehiclePos == nil then
+		p_State.Ride = nil
+		p_State.RideBlockedUntil = p_Now + RIDE_RETRY
+		return false
+	end
+
+	if s_Ride.Stage == 'mount' then
+		local s_Aboard = 0
+		for _, l_Bot in ipairs(p_Alive) do
+			local s_Id = l_Bot.m_Player.id
+			if _InVehicle(l_Bot) then
+				s_Aboard = s_Aboard + 1
+				s_Ride.Seated[s_Id] = true
+			elseif _Flat(_Pos(l_Bot), s_VehiclePos) < 6.0 then
+				_Unfollow(p_State, l_Bot)
+				local s_Code = l_Bot:_EnterVehicleEntity(s_Entity, l_Bot == p_Leader)
+				if s_Code ~= 0 and l_Bot == p_Leader then
+					m_Logger:Write(string.format('squad %d/%d: the leader cannot drive it (%d), walking', p_State.Team, p_State.Squad, s_Code))
+					p_State.Ride = nil
+					p_State.RideBlockedUntil = p_Now + RIDE_RETRY
+					return false
+				end
+			elseif p_Now - (s_Ride.Walked[s_Id] or 0) > 8.0 then
+				s_Ride.Walked[s_Id] = p_Now
+				_Unfollow(p_State, l_Bot)
+				_Walk(l_Bot, 'mount', s_VehiclePos)
+			end
+		end
+		local s_LeaderAboard = _InVehicle(p_Leader)
+		if s_LeaderAboard and (s_Aboard >= #p_Alive or (s_Ride.LeaderSince ~= nil and p_Now - s_Ride.LeaderSince > 15.0)) then
+			local s_Points, _, s_Note = g_CommanderExecutor:RouteVehicle(p_Leader, p_Target)
+			if s_Points == nil then
+				m_Logger:Write(string.format('squad %d/%d: no vehicle route (%s), getting out', p_State.Team, p_State.Squad, tostring(s_Note)))
+				s_Ride.Stage = 'dismount'
+				return true
+			end
+			g_CommanderExecutor:CommandBot(p_Leader, 'ride', s_Points)
+			s_Ride.Stage = 'ride'
+			s_Ride.Anchor, s_Ride.AnchorAt = s_VehiclePos:Clone(), p_Now
+			m_Logger:Write(string.format('squad %d/%d: rolling with %d aboard, %d way-points', p_State.Team, p_State.Squad, s_Aboard, #s_Points))
+			-- whoever is not aboard walks
+			for _, l_Bot in ipairs(p_Alive) do
+				if not _InVehicle(l_Bot) then _Walk(l_Bot, 'move', p_Target) end
+			end
+		elseif s_LeaderAboard then
+			s_Ride.LeaderSince = s_Ride.LeaderSince or p_Now
+			g_CommanderExecutor:CommandBot(p_Leader, 'wait', {}) -- the driver waits: no leftover walking points
+		elseif p_Now - s_Ride.Since > MOUNT_TIMEOUT then
+			m_Logger:Write(string.format('squad %d/%d: mounting took too long, walking', p_State.Team, p_State.Squad))
+			s_Ride.Stage = 'dismount'
+		end
+		return true
+	end
+
+	if s_Ride.Stage == 'ride' then
+		if not _InVehicle(p_Leader) then
+			s_Ride.Stage = 'dismount'
+			return true
+		end
+		if s_VehiclePos:Distance(s_Ride.Anchor) >= 3.0 then
+			s_Ride.Anchor, s_Ride.AnchorAt = s_VehiclePos:Clone(), p_Now
+		end
+		local s_Stuck = p_Now - s_Ride.AnchorAt > RIDE_STUCK
+		local s_Arrived = _Flat(s_VehiclePos, p_Target) <= RIDE_DISMOUNT or #(p_Leader._FollowWayPoints or {}) == 0
+		if s_Stuck or s_Arrived then
+			m_Logger:Write(string.format('squad %d/%d: %s, dismounting %d m from the objective', p_State.Team, p_State.Squad,
+				s_Stuck and 'vehicle stuck' or 'arrived', math.floor(_Flat(s_VehiclePos, p_Target))))
+			s_Ride.Stage = 'dismount'
+		end
+		return true
+	end
+
+	-- dismount: everybody out, then the squad forms up and walks on
+	for _, l_Bot in ipairs(p_Alive) do
+		if _InVehicle(l_Bot) then pcall(function() l_Bot:ExitVehicle() end) end
+	end
+	g_CommanderExecutor:CommandBot(p_Leader, 'hold', {})
+	Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'dismount', 'dismounted', s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z)
+	p_State.Ride = nil
+	p_State.RideBlockedUntil = p_Now + RIDE_RETRY
+	p_State.Phase = 'gather'
+	p_State.GatherSince = p_Now
+	p_State.MovedAt = nil
+	return false
+end
+
 -- ─── the squad leader's update ──────────────────────────────────────────────
 
 function SquadLeaderAI:_Leader(p_State, p_Alive)
@@ -580,6 +725,11 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	-- the leader never does care tasks itself unless it is the only one; care runs beside the phase
 	self:_Care(p_State, s_Leader, s_All, s_Alive, p_Now)
 	s_Care = p_State.Care
+
+	-- riding: the vehicle phases own the squad (no contact drill from a seat)
+	if p_State.Ride ~= nil or p_State.Phase == 'gather' or p_State.Phase == 'move' then
+		if self:_Vehicle(p_State, s_Leader, s_Alive, s_Target, p_Now) then return end
+	end
 
 	-- in contact the drill owns the squad (not while holding in main: RM's PreGame)
 	if p_State.Phase ~= 'hold' and self:_Contact(p_State, s_Leader, s_Alive, p_Now) then

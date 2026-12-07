@@ -694,6 +694,11 @@ end
 
 ---The mesh (a zone without name and points of its own). nil without mesh.
 ---@return NavZone|nil
+---The vehicle mesh (the bake's `vehicle` section), nil without one.
+function NavZones:GetVehicleMesh()
+	return self._VehicleMesh
+end
+
 function NavZones:GetMesh()
 	return self._Mesh
 end
