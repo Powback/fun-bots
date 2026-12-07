@@ -491,20 +491,52 @@ end
 ---@type Vehicles
 local m_Vehicles = require('Vehicles')
 
----A transport the squad can take: the closest usable vehicle of the team within RIDE_VEHICLE_RANGE of the leader,
----not an aircraft, with a seat for the driver and room for at least one more.
+---RealityMod's vehicles are not in fun-bots' vehicle table (its spawn handler drops them, GetVehicleByEntity is
+---nil, so a bot could neither enter nor drive one). An unknown land vehicle with seats gets a generic transport
+---entry, modelled on the Humvee's, the first time a squad looks at it.
+local function _KnownOrGeneric(p_Entity)
+	local s_Data = m_Vehicles:GetVehicleByEntity(p_Entity)
+	if s_Data ~= nil then return s_Data end
+	local s_Ok, s_Name = pcall(function() return m_Vehicles:GetVehicleNameOfEntity(p_Entity) end)
+	if not s_Ok or s_Name == nil or s_Name == '' then return nil end
+	local s_Lower = s_Name:lower()
+	if s_Lower:find('heli') or s_Lower:find('jet') or s_Lower:find('plane') or s_Lower:find('chopper') or s_Lower:find('f35')
+		or s_Lower:find('a10') or s_Lower:find('su25') or s_Lower:find('ka60') or s_Lower:find('mi28') or s_Lower:find('ah1')
+		or s_Lower:find('uh1') or s_Lower:find('boat') or s_Lower:find('rhib') or s_Lower:find('static') or s_Lower:find('tow')
+		or s_Lower:find('kornet') or s_Lower:find('mortar') or s_Lower:find('aa') then
+		return nil
+	end
+	VehicleData[s_Name] = {
+		Name = '[' .. s_Name .. ']',
+		Type = VehicleTypes.LightVehicle,
+		Terrain = VehicleTerrains.Land,
+		Parts = { -1, 19, -1, -1 },
+		Speed = { 300, 610, 300, 300 },
+		Drop = { 0.0, 9.81, 0.0, 0.0 },
+		FirstPassengerSeat = 3,
+		Offset = { Vec3(0, 0, 0), Vec3(0.252, -0.098, 0.450), Vec3(0, 0, 0), Vec3(0, 0, 0) },
+	}
+	m_Logger:Write('vehicle ' .. s_Name .. ' is not in the vehicle table: registered as a generic land transport')
+	return VehicleData[s_Name]
+end
+
+---A transport the squad can take: the closest land vehicle within RIDE_VEHICLE_RANGE of the leader with a free
+---driver seat and room for at least one more, no enemy near it (at main it is ours).
 local function _TransportNear(p_Team, p_Position)
-	if g_GameDirector == nil then return nil end
 	local s_Best, s_BestDistance = nil, RIDE_VEHICLE_RANGE
-	for _, l_Entity in ipairs(g_GameDirector:GetSpawnableVehicle(p_Team) or {}) do
-		local s_Ok, s_Distance = pcall(function() return l_Entity.transform.trans:Distance(p_Position) end)
-		if s_Ok and s_Distance < s_BestDistance then
-			local s_Data = m_Vehicles:GetVehicleByEntity(l_Entity)
-			if s_Data ~= nil and not m_Vehicles:IsAirVehicle(s_Data) and l_Entity.entryCount >= 2
-				and l_Entity:GetPlayerInEntry(0) == nil then
-				s_Best, s_BestDistance = l_Entity, s_Distance
-			end
+	local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
+	local s_Entity = s_Iterator:Next()
+	while s_Entity ~= nil do
+		local s_Ok, s_Distance, s_Controllable = pcall(function()
+			local s_C = ControllableEntity(s_Entity)
+			return s_C.transform.trans:Distance(p_Position), s_C
+		end)
+		if s_Ok and s_Distance < s_BestDistance and s_Controllable.entryCount >= 2
+			and s_Controllable:GetPlayerInEntry(0) == nil and _KnownOrGeneric(s_Controllable) ~= nil
+			and not _EnemyNear(p_Team, s_Controllable.transform.trans, 80.0) then
+			s_Best, s_BestDistance = s_Controllable, s_Distance
 		end
+		s_Entity = s_Iterator:Next()
 	end
 	return s_Best
 end
@@ -548,9 +580,10 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			if _InVehicle(l_Bot) then
 				s_Aboard = s_Aboard + 1
 				s_Ride.Seated[s_Id] = true
-			elseif _Flat(_Pos(l_Bot), s_VehiclePos) < 6.0 then
+			elseif _Flat(_Pos(l_Bot), s_VehiclePos) < 6.0 and (l_Bot == p_Leader or _InVehicle(p_Leader)) then
 				_Unfollow(p_State, l_Bot)
-				local s_Code = l_Bot:_EnterVehicleEntity(s_Entity, l_Bot == p_Leader)
+				-- the driver flag for everybody: without it fun-bots wants one of its own vehicle paths nearby
+				local s_Code = l_Bot:_EnterVehicleEntity(s_Entity, true)
 				if s_Code ~= 0 and l_Bot == p_Leader then
 					m_Logger:Write(string.format('squad %d/%d: the leader cannot drive it (%d), walking', p_State.Team, p_State.Squad, s_Code))
 					p_State.Ride = nil
@@ -919,10 +952,40 @@ function SquadLeaderAI:OnEngineUpdate(p_DeltaTime)
 					s_Shooting, s_Attacking, s_NoShoot))
 			end
 		end
+		-- what vehicle entities exist at all (fun-bots only lists the ones its table knows: RealityMod's may not be)
+		if not self.m_VehiclesListed then
+			self.m_VehiclesListed = true
+			local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
+			local s_Entity = s_Iterator:Next()
+			local s_Count = 0
+			while s_Entity ~= nil and s_Count < 60 do
+				s_Count = s_Count + 1
+				local s_Ok, s_Line = pcall(function()
+					local s_Controllable = ControllableEntity(s_Entity)
+					local s_Name = '?'
+					if s_Controllable.data ~= nil and s_Controllable.data:Is('VehicleEntityData') then
+						s_Name = tostring(VehicleEntityData(s_Controllable.data).nameSid) .. ' ' .. tostring(VehicleEntityData(s_Controllable.data).controllableType)
+					end
+					local s_Pos = s_Controllable.transform.trans
+					return string.format('%s seats %d at (%d, %d) known %s', s_Name, s_Controllable.entryCount, math.floor(s_Pos.x), math.floor(s_Pos.z),
+						tostring(m_Vehicles:GetVehicleByEntity(s_Controllable) ~= nil))
+				end)
+				m_Logger:Write('vehicle entity: ' .. (s_Ok and s_Line or ('error ' .. tostring(s_Line))))
+				s_Entity = s_Iterator:Next()
+			end
+			m_Logger:Write(string.format('vehicle entities: %d', s_Count))
+		end
 		-- vehicles the squads could take, per team: how many fun-bots knows of, and the nearest to a leader
 		if g_GameDirector ~= nil then
 			for l_Team = 1, 2 do
-				local s_List = g_GameDirector:GetSpawnableVehicle(l_Team) or {}
+				local s_List = {}
+				local s_It = EntityManager:GetIterator('ServerVehicleEntity')
+				local s_E = s_It:Next()
+				while s_E ~= nil do
+					local s_Ok, s_C = pcall(function() return ControllableEntity(s_E) end)
+					if s_Ok and s_C.entryCount >= 2 then s_List[#s_List + 1] = s_C end
+					s_E = s_It:Next()
+				end
 				local s_Nearest = nil
 				for _, l_State in pairs(self.m_Squads) do
 					if l_State.Team == l_Team and l_State.LeaderId ~= nil then
