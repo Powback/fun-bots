@@ -78,7 +78,11 @@ end
 ---load of the mesh: a fence the bake did not know is learned once, not every round.
 function NavDynamic:_BlocksTable()
 	local s_Table = m_NavZones:GetMeshTable()
-	return s_Table and (s_Table .. '_blocks') or nil
+	local s_Mesh = m_NavZones:GetMesh()
+	if s_Table == nil or s_Mesh == nil then return nil end
+	-- keyed by point index, so the table belongs to one bake: a rebaked mesh gets a fresh one (the old pairs
+	-- would land on arbitrary connections of the new mesh)
+	return string.format('%s_blocks_%d', s_Table, #s_Mesh.Points)
 end
 
 function NavDynamic:_LoadLearned()
@@ -186,6 +190,12 @@ function NavDynamic:_Probe(p_Job, p_Now)
 		self.m_Removed[s_Key] = { A = p_Job.A, B = p_Job.B, At = p_Now }
 		if p_Job.Kind == 'stuck' then self:_Learn(p_Job.A, p_Job.B, true) end
 		m_Logger:Write('connection ' .. p_Job.A .. '-' .. p_Job.B .. ' blocked by geometry' .. (s_Edge.Removed and ', removed' or ', kept (only way)'))
+	elseif p_Job.Kind == 'stuck' then
+		-- nothing at chest height, yet a bot got stuck on it (a low prop, a crowd): the squad leader AI already
+		-- gave the connection up for this session; keep it on the recheck list so it comes back when clear
+		if s_Edge.Removed and self.m_Removed[s_Key] == nil then
+			self.m_Removed[s_Key] = { A = p_Job.A, B = p_Job.B, At = p_Now }
+		end
 	elseif p_Job.Kind == 'recheck' then
 		if m_NavZones:Unblock(s_Mesh, p_Job.A, p_Job.B) then self.m_Restored = self.m_Restored + 1 end
 		self.m_Removed[s_Key] = nil

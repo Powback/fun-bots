@@ -410,13 +410,18 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 		-- The leader walks. Stuck (no metre of progress in STUCK_SECONDS): the connection it is on is given
 		-- up for everyone (NavDynamic probes it: geometry -> removed and learned) and it is routed around.
 		-- Otherwise re-route every 20 s or when its points ran out.
+		-- Stuck = no progress towards the next way-point for STUCK_SECONDS. Position change alone misses the
+		-- common case: a bot sliding along a fence moves a metre a second and gets nowhere (three squads
+		-- circled the US base's north wall for ten minutes without one stuck report).
 		local s_Stuck = false
-		if p_State.Anchor == nil or s_LeaderPos:Distance(p_State.Anchor) >= 1.0 then
-			p_State.Anchor, p_State.AnchorAt = s_LeaderPos:Clone(), p_Now
+		local s_Next = s_Leader._FollowWayPoints and s_Leader._FollowWayPoints[1]
+		local s_ToNext = (s_Next ~= nil and s_Next.Position ~= nil) and _Flat(s_LeaderPos, s_Next.Position) or nil
+		if s_ToNext == nil or p_State.NextRef ~= s_Next or s_ToNext < (p_State.BestToNext or math.huge) - 1.0 then
+			p_State.NextRef, p_State.BestToNext, p_State.AnchorAt = s_Next, s_ToNext, p_Now
 		elseif p_Now - p_State.AnchorAt > STUCK_SECONDS then
 			s_Stuck = true
 			p_State.AnchorAt = p_Now
-			local s_Next = s_Leader._FollowWayPoints and s_Leader._FollowWayPoints[1]
+			p_State.BestToNext = s_ToNext
 			if s_Next ~= nil and s_Next.EdgeFrom ~= nil and s_Next.EdgeTo ~= nil and g_CommanderExecutor ~= nil then
 				local s_Mesh = require('NavZones'):GetMesh()
 				if s_Mesh ~= nil then
@@ -487,6 +492,25 @@ function SquadLeaderAI:OnEngineUpdate(p_DeltaTime)
 	for _, l_State in pairs(self.m_Squads) do
 		local s_Ok, s_Error = pcall(self._Update, self, l_State, s_Now)
 		if not s_Ok then m_Logger:Error('squad ' .. l_State.Team .. '/' .. l_State.Squad .. ': ' .. tostring(s_Error)) end
+	end
+	-- a line per squad every 30 s: phase, leader, where it is, what it walks (the state is otherwise invisible)
+	if s_Now - (self.m_LastReport or 0) > 30.0 then
+		self.m_LastReport = s_Now
+		for _, l_State in pairs(self.m_Squads) do
+			if l_State.Objective ~= nil then
+				local s_All, s_Alive = _Members(l_State.Team, l_State.Squad)
+				local s_Leader = nil
+				for _, l_Bot in ipairs(s_Alive) do if l_Bot.m_Player.id == l_State.LeaderId then s_Leader = l_Bot end end
+				local s_Where = s_Leader and _Pos(s_Leader) or nil
+				m_Logger:Write(string.format('squad %d/%d %s %s -> (%d, %d) %d/%d alive, leader %s at %s, %s way-points%s',
+					l_State.Team, l_State.Squad, tostring(l_State.Phase), tostring(l_State.Objective.kind),
+					math.floor(l_State.Objective.x), math.floor(l_State.Objective.z), #s_Alive, #s_All,
+					s_Leader and s_Leader.m_Player.name or '-',
+					s_Where and string.format('(%d, %d, %d)', math.floor(s_Where.x), math.floor(s_Where.y), math.floor(s_Where.z)) or '-',
+					s_Leader and tostring(#(s_Leader._FollowWayPoints or {})) or '-',
+					(s_Leader and s_Leader._RemoteWalk == nil) and ', NOT remote-walking' or ''))
+			end
+		end
 	end
 end
 
