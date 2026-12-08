@@ -438,6 +438,27 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	p_Bot._TargetPoint = s_Points[1]
 	p_Bot._NextTargetPoint = s_Points[2]
 	p_Bot.m_ActiveSpeedValue = s_Points[1].SpeedMode
+	-- A wheeled vehicle standing with the point far off its nose cannot turn on the spot (a Humvee crept at
+	-- 0.1 m/s for a minute, steering locked): back up and swing round until the point is in the front half.
+	local s_Target = s_Points[1].Position
+	local s_Forward = s_Vehicle.transform.forward
+	local s_Dx, s_Dz = s_Target.x - s_Here.x, s_Target.z - s_Here.z
+	local s_Length = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
+	local s_Velocity = PhysicsEntity(s_Vehicle).velocity
+	local s_Speed = math.sqrt(s_Velocity.x * s_Velocity.x + s_Velocity.z * s_Velocity.z)
+	if s_Length > 1.0 then
+		local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_Length
+		if s_Dot < -0.1 and s_Speed < 2.0 then
+			p_Bot._RemoteReverseUntil = p_Bot._RemoteReverseUntil or (SharedUtils:GetTime() + 2.5)
+		end
+	end
+	if p_Bot._RemoteReverseUntil ~= nil then
+		if SharedUtils:GetTime() < p_Bot._RemoteReverseUntil then
+			p_Bot.m_ActiveSpeedValue = BotMoveSpeeds.Backwards
+		else
+			p_Bot._RemoteReverseUntil = nil
+		end
+	end
 end
 
 ---Driving in the zone of the objective, on its vehicle-network: from point to point, standing a moment at each. A
@@ -572,9 +593,9 @@ function VehicleMovement:UpdateSpeedOfMovementVehicle(p_DeltaTime, p_Bot, p_Atta
 		local s_SpeedVal = 0
 
 		if p_Bot.m_ActiveMoveMode ~= BotMoveModes.Standstill then
-			-- Limit speed if full steering active.
+			-- Limit speed if full steering active (a remote drive keeps Normal: wheels need way to turn).
 			if p_Bot._FullVehicleSteering and p_Bot.m_ActiveSpeedValue >= BotMoveSpeeds.Normal then
-				p_Bot.m_ActiveSpeedValue = BotMoveSpeeds.SlowCrouch
+				p_Bot.m_ActiveSpeedValue = p_Bot._RemoteWalk ~= nil and BotMoveSpeeds.Normal or BotMoveSpeeds.SlowCrouch
 			end
 
 			-- Normal values.
