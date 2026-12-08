@@ -40,6 +40,8 @@ function CommanderAI:__init()
 	self.m_Enabled = true
 	Events:Subscribe('RMCommander:RMState', self, self.OnRMState)
 	Events:Subscribe('RMCommander:Order', self, self.OnOrder)
+	Events:Subscribe('RMCommander:SquadReport', self, self.OnSquadReport)
+	self.m_Support = {}     -- "team:squad" -> until (a defending squad sent to support a contact)
 	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
 		if p_Pass == UpdatePass.UpdatePass_PostFrame then p_Self:OnEngineUpdate(p_DeltaTime) end
 	end)
@@ -65,6 +67,42 @@ function CommanderAI:OnOrder(p_Order)
 		end
 		self.m_Human[s_Team] = m_Utilities:GetTime()
 	end
+end
+
+local SUPPORT_RANGE = 220.0   -- metres: a defending squad this close to a contact goes to help
+local SUPPORT_TIME = 90.0     -- seconds it stays on that before the plan takes it back
+
+---A squad leader reports: on 'contact' the nearest defending squad of the team within SUPPORT_RANGE that is
+---not busy itself attacks the contact position for SUPPORT_TIME (mutual support between squads).
+function CommanderAI:OnSquadReport(p_Team, p_Squad, p_Kind, p_Text, p_X, p_Y, p_Z)
+	if p_Kind ~= 'contact' or not self.m_Enabled then return end
+	local s_Team = math.tointeger(tonumber(p_Team) or 0) or 0
+	local s_Squad = math.tointeger(tonumber(p_Squad) or 0) or 0
+	if (s_Team ~= 1 and s_Team ~= 2) or p_X == nil then return end
+	local s_Now = m_Utilities:GetTime()
+	if s_Now - self.m_Human[s_Team] <= HUMAN_YIELD then return end
+	local s_Best, s_BestDistance = nil, SUPPORT_RANGE
+	for l_Key, l_Plan in pairs(self.m_Plan) do
+		local s_PlanTeam, s_PlanSquad = l_Key:match('^(%d+):(%d+)$')
+		s_PlanTeam, s_PlanSquad = tonumber(s_PlanTeam), tonumber(s_PlanSquad)
+		if s_PlanTeam == s_Team and s_PlanSquad ~= s_Squad and l_Plan.kind == 'defend' and (self.m_Support[l_Key] or 0) < s_Now then
+			local s_Leader = nil
+			for _, l_Bot in ipairs(m_BotManager:GetBots(s_Team)) do
+				if l_Bot.m_Player and l_Bot.m_Player.squadId == s_PlanSquad and l_Bot.m_Player.soldier ~= nil then s_Leader = l_Bot break end
+			end
+			if s_Leader ~= nil then
+				local s_Pos = s_Leader.m_Player.soldier.worldTransform.trans
+				local s_D = math.sqrt((s_Pos.x - p_X) ^ 2 + (s_Pos.z - p_Z) ^ 2)
+				if s_D < s_BestDistance then s_Best, s_BestDistance = l_Key, s_D end
+			end
+		end
+	end
+	if s_Best == nil then return end
+	local s_SupportSquad = tonumber(s_Best:match(':(%d+)$'))
+	self.m_Support[s_Best] = s_Now + SUPPORT_TIME
+	self.m_Plan[s_Best] = nil -- so _Assign sends it
+	self:_Assign(s_Team, s_SupportSquad, 'attack', p_X, p_Y, p_Z, 'support ' .. tostring(s_Squad), s_Now)
+	m_Logger:Write(string.format('team %d: squad %d supports squad %d in contact %d m away', s_Team, s_SupportSquad, s_Squad, math.floor(s_BestDistance)))
 end
 
 -- ─── the lane ───────────────────────────────────────────────────────────────
@@ -191,7 +229,9 @@ function CommanderAI:_PlanTeam(p_Team, p_Now)
 	local s_Index = 0
 	for _, l_Squad in ipairs(s_Squads) do
 		s_Index = s_Index + 1
-		if s_Logistics == 1 and s_Index == s_Count then
+		if (self.m_Support[p_Team .. ':' .. l_Squad] or 0) > p_Now then
+			-- on a support task: the plan leaves it alone until that runs out
+		elseif s_Logistics == 1 and s_Index == s_Count then
 			-- the last squad: logistics. The FOB site lies on the line defend -> attack, FOB_BEHIND short of the attack
 			local s_Dx, s_Dz = s_Attack.x - s_Defend.x, s_Attack.z - s_Defend.z
 			local s_Len = math.max(1.0, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))

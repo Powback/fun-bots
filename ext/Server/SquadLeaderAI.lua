@@ -43,7 +43,12 @@ local CONTACT_MEMORY = 12.0    -- seconds a contact lives on after the last sigh
 local CONTACT_RANGE = 90.0     -- metres: an enemy seen farther away is reported, not fought as a squad
 local COVER_SEARCH = 16.0      -- metres around a bot searched for a cover point
 local COVER_RECHECK = 10.0     -- seconds before a base-of-fire bot looks for better cover again
-local FLANK_OFFSET = 28.0      -- metres beside the enemy the manoeuvre element goes to first
+local FLANK_OFFSET = 18.0      -- metres beside the enemy the manoeuvre element goes to first
+local FORMATION_EVERY = 2.5    -- seconds between formation slot updates on the move
+local FORMATION_SLOTS = {      -- wedge behind the leader: right, left, rear right, rear left, ... (metres: side, back)
+	{ 5.0, 6.0 }, { -5.0, 6.0 }, { 9.0, 12.0 }, { -9.0, 12.0 }, { 3.0, 17.0 }, { -3.0, 17.0 }, { 0.0, 22.0 },
+}
+local FORMATION_LOST = 45.0    -- metres from the slot: the member routes to the leader instead of beelining
 local SUPPRESS_BURST = 5.0     -- seconds a base-of-fire bot keeps firing at a position it lost sight of
 local RAYS_PER_TICK = 6        -- cover raycasts per squad and tick
 local CONTACT_MAX = 50.0       -- seconds a contact may hold the squad before it pushes on (no stand-offs: two
@@ -235,6 +240,31 @@ local function _Unfollow(p_State, p_Bot)
 	p_State.Following[p_Bot.m_Player.id] = nil
 end
 
+---The leader's heading on the move (towards its next way-point, else where it looks), as a unit vector.
+local function _Heading(p_Leader)
+	local s_Pos = _Pos(p_Leader)
+	local s_Next = p_Leader._FollowWayPoints and p_Leader._FollowWayPoints[1]
+	local s_Dx, s_Dz = 0.0, 0.0
+	if s_Next ~= nil and s_Next.Position ~= nil then
+		s_Dx, s_Dz = s_Next.Position.x - s_Pos.x, s_Next.Position.z - s_Pos.z
+	end
+	if s_Dx * s_Dx + s_Dz * s_Dz < 1.0 then
+		local s_Forward = p_Leader.m_Player.soldier.worldTransform.forward
+		s_Dx, s_Dz = s_Forward.x, s_Forward.z
+	end
+	local s_Len = math.max(0.001, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
+	return s_Dx / s_Len, s_Dz / s_Len
+end
+
+---A formation slot (side, back) behind the leader in metres -> world position at the leader's height.
+local function _Slot(p_Leader, p_Index)
+	local s_Slot = FORMATION_SLOTS[((p_Index - 1) % #FORMATION_SLOTS) + 1]
+	local s_Hx, s_Hz = _Heading(p_Leader)
+	local s_Pos = _Pos(p_Leader)
+	-- right of the heading is (hz, -hx)
+	return Vec3(s_Pos.x + s_Hz * s_Slot[1] - s_Hx * s_Slot[2], s_Pos.y, s_Pos.z - s_Hx * s_Slot[1] - s_Hz * s_Slot[2])
+end
+
 ---Positions around a point for n members: a ring, facing out.
 local function _Ring(p_Centre, p_Radius, p_Count, p_Index)
 	local s_Angle = (p_Index - 1) / math.max(1, p_Count) * 2 * math.pi
@@ -301,7 +331,7 @@ end
 local function _CoverFor(p_Bot, p_Enemy, p_Budget)
 	local s_Mesh = require('NavZones'):GetMesh()
 	if s_Mesh == nil or s_Mesh.Grid == nil then return nil, p_Budget end
-	local s_Here = _Pos(p_Bot)
+	local s_Here = p_Bot._Probe or _Pos(p_Bot)
 	local s_Candidates = {}
 	for _, l_Index in ipairs(require('NavZones'):PointsAround(s_Mesh, s_Here, COVER_SEARCH)) do
 		local s_Point = s_Mesh.Points[l_Index]
@@ -314,12 +344,11 @@ local function _CoverFor(p_Bot, p_Enemy, p_Budget)
 		end
 	end
 	table.sort(s_Candidates, function(a, b) return a.Distance < b.Distance end)
-	for _, l_Candidate in ipairs(s_Candidates) do
-		if p_Budget <= 0 then break end
-		p_Budget = p_Budget - 1
-		local s_Position = s_Mesh.Points[l_Candidate.Index].Position
-		if _IsCoverAgainst(s_Position, p_Enemy) then return s_Position, p_Budget end
-	end
+	-- No raycast confirmation: the bake's cover count is the evidence. Two raycasts per candidate per bot per
+	-- contact, on top of the sight checks, preceded an engine deadlock (a job thread waiting on a critical
+	-- section the game thread held); the budget is kept for the day the engine side is understood.
+	local s_Pick = s_Candidates[1]
+	if s_Pick ~= nil then return s_Mesh.Points[s_Pick.Index].Position, p_Budget end
 	return nil, p_Budget
 end
 
@@ -353,8 +382,11 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	if #s_Positions > 0 and s_Contact == nil and p_Now < (p_State.ContactCooldown or 0) then
 		return false
 	end
-	-- a contact that lasted CONTACT_MAX ends as if the enemy were gone: the squad pushes on
-	if s_Contact ~= nil and p_Now - s_Contact.Since > CONTACT_MAX then
+	-- a contact that lasted CONTACT_MAX ends as if the enemy were gone: the squad pushes on (a flank that is
+	-- still getting closer to its point earns up to half as much again)
+	local s_Limit = CONTACT_MAX
+	if s_Contact ~= nil and s_Contact.Flank ~= nil and s_Contact.Flank.Progressing then s_Limit = CONTACT_MAX * 1.5 end
+	if s_Contact ~= nil and p_Now - s_Contact.Since > s_Limit then
 		s_Positions = {}
 		s_Contact.LastSeen = -1e9
 		s_Contact.TimedOut = true
@@ -464,6 +496,10 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 				s_Flank.Stage = 'assault'
 				_Walk(s_Lead, 'assault', s_Enemy)
 			end
+		elseif s_Flank.Stage == 'flank' and _Flat(_Pos(s_Lead), s_Flank.Point) >= 6.0 then
+			local s_D = _Flat(_Pos(s_Lead), s_Flank.Point)
+			s_Flank.Progressing = s_Flank.Best == nil or s_D < s_Flank.Best - 2.0
+			if s_Flank.Best == nil or s_D < s_Flank.Best then s_Flank.Best = s_D end
 		elseif s_Flank.Stage == 'flank' and _Flat(_Pos(s_Lead), s_Flank.Point) < 6.0 then
 			s_Flank.Stage = 'assault'
 			_Walk(s_Lead, 'assault', s_Enemy)
@@ -874,17 +910,26 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 			end
 			_Report(p_State, 'executing', string.format('%s leads %d', s_Leader.m_Player.name, #s_Alive))
 		end
-		for _, l_Bot in ipairs(s_Alive) do
-			if l_Bot ~= s_Leader and not (s_Care and s_Care.Carer == l_Bot) then
-				-- a straggler far behind walks its own route instead of tracing the leader's crumbs
-				if _Pos(l_Bot):Distance(s_LeaderPos) > REGROUP_SPREAD then
-					if p_Now - (l_Bot.m_StragglerAt or 0) > 15.0 then
-						l_Bot.m_StragglerAt = p_Now
+		-- the members keep a wedge behind the leader (slots re-aimed every FORMATION_EVERY s, straight to them);
+		-- one that fell far behind routes to the leader over the mesh instead
+		if p_Now - (p_State.FormedAt or 0) >= FORMATION_EVERY then
+			p_State.FormedAt = p_Now
+			local s_Index = 0
+			for _, l_Bot in ipairs(s_Alive) do
+				if l_Bot ~= s_Leader and not (s_Care and s_Care.Carer == l_Bot) then
+					s_Index = s_Index + 1
+					local s_Slot = _Slot(s_Leader, s_Index)
+					local s_Here = _Pos(l_Bot)
+					if _Flat(s_Here, s_Slot) > FORMATION_LOST or _Flat(s_Here, s_LeaderPos) > REGROUP_SPREAD then
+						if p_Now - (l_Bot.m_StragglerAt or 0) > 12.0 then
+							l_Bot.m_StragglerAt = p_Now
+							_Unfollow(p_State, l_Bot)
+							_Walk(l_Bot, 'catchup', s_LeaderPos)
+						end
+					else
 						_Unfollow(p_State, l_Bot)
-						_Walk(l_Bot, 'catchup', s_LeaderPos)
+						g_CommanderExecutor:CommandBot(l_Bot, 'form', { { SpeedMode = BotMoveSpeeds.Sprint, Position = s_Slot } })
 					end
-				else
-					_Follow(self, p_State, l_Bot, s_Leader)
 				end
 			end
 		end
@@ -897,11 +942,35 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 		if s_Objective.kind == 'attack' and s_Objective.radius then s_Radius = math.min(SPREAD_ATTACK, s_Objective.radius * 0.5) end
 		if p_Now - p_State.LastPlace > REPLAN_MEMBERS then
 			p_State.LastPlace = p_Now
+			-- defending: the threat comes from the enemy's side; posts are cover points on that side of the
+			-- flag (raycast-confirmed against a point 60 m out), the ring is the fallback
+			local s_Threat = nil
+			if s_Objective.kind ~= 'attack' and g_CommanderAI ~= nil and g_CommanderAI.m_State ~= nil then
+				local s_Nearest = nil
+				for _, l_Flag in ipairs(g_CommanderAI.m_State.flags or {}) do
+					local s_Owner = math.tointeger(tonumber(l_Flag.owner) or 0) or 0
+					if s_Owner ~= p_State.Team and l_Flag.x ~= nil then
+						local s_D = math.sqrt((l_Flag.x - s_Target.x) ^ 2 + (l_Flag.z - s_Target.z) ^ 2)
+						if s_D > 20 and (s_Nearest == nil or s_D < s_Nearest) then
+							s_Nearest = s_D
+							s_Threat = Vec3(s_Target.x + (l_Flag.x - s_Target.x) / s_D * 60.0, s_Target.y, s_Target.z + (l_Flag.z - s_Target.z) / s_D * 60.0)
+						end
+					end
+				end
+			end
+			local s_Budget = RAYS_PER_TICK
 			local s_Index = 0
 			for _, l_Bot in ipairs(s_Alive) do
 				if l_Bot ~= s_Leader and not (s_Care and s_Care.Carer == l_Bot) then
 					s_Index = s_Index + 1
 					local s_Spot = _Ring(s_Target, s_Radius, #s_Alive - 1, s_Index)
+					if s_Threat ~= nil and p_State.Placed[l_Bot.m_Player.id] == nil then
+						-- towards the threat: the ring point biased 10 m that way, then the nearest cover
+						local s_Biased = Vec3(s_Spot.x + (s_Threat.x - s_Target.x) / 6.0, s_Spot.y, s_Spot.z + (s_Threat.z - s_Target.z) / 6.0)
+						local s_Cover
+						s_Cover, s_Budget = _CoverFor({ m_Player = l_Bot.m_Player, _Probe = s_Biased }, s_Threat, s_Budget)
+						if s_Cover ~= nil then s_Spot = s_Cover end
+					end
 					if p_State.Placed[l_Bot.m_Player.id] == nil or _Pos(l_Bot):Distance(s_Spot) > s_Radius * 1.5 then
 						_Unfollow(p_State, l_Bot)
 						if _Walk(l_Bot, 'post', s_Spot) then p_State.Placed[l_Bot.m_Player.id] = s_Spot end
