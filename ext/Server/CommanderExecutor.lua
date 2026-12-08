@@ -298,6 +298,16 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
 		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = l_Point.Position }
 	end
+	-- A wheeled vehicle cannot turn on the spot: fun-bots throttles a hard turn down to a crawl (0.1 m/s for
+	-- a minute, seen on the Humvees). Points close behind the vehicle are dropped so the first target lies
+	-- ahead of it, as long as the route goes on past them.
+	local s_Forward = s_Vehicle.transform.forward
+	while #s_Points > 2 do
+		local s_Dx, s_Dz = s_Points[1].Position.x - s_Here.x, s_Points[1].Position.z - s_Here.z
+		local s_Distance = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
+		if s_Distance > 25.0 or (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / math.max(0.1, s_Distance) > -0.2 then break end
+		table.remove(s_Points, 1)
+	end
 	local s_Last = s_Mesh.Points[s_To]
 	return s_Points, Vec3(s_Last.X, s_Last.Y, s_Last.Z), nil
 end

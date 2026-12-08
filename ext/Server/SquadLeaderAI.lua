@@ -59,7 +59,7 @@ local RIDE_MIN_DISTANCE = 280.0 -- metres: farther objectives are worth a vehicl
 local RIDE_VEHICLE_RANGE = 160.0 -- metres: a transport this close to the leader is taken
 local RIDE_DISMOUNT = 70.0     -- metres from the objective the squad gets out
 local MOUNT_TIMEOUT = 45.0     -- seconds to get everybody aboard before leaving the stragglers
-local RIDE_STUCK = 20.0        -- seconds without progress: get out and walk
+local RIDE_STUCK = 35.0        -- seconds without progress: get out and walk (a hard first turn crawls)
 local RIDE_RETRY = 120.0       -- seconds before a squad looks for a vehicle again after giving one up
 
 local KIT_ROLES = { 'Medic', 'AutomaticRifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
@@ -705,7 +705,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			m_Logger:Write(string.format('squad %d/%d ride: %s', p_State.Team, p_State.Squad, s_Ok and s_Line or ('error ' .. tostring(s_Line))))
 		end
 		-- stuck: no progress for RIDE_STUCK once it rolled, or never rolling at all within 40 s
-		local s_Stuck = (s_Ride.Moved and p_Now - s_Ride.AnchorAt > RIDE_STUCK) or (not s_Ride.Moved and p_Now - s_Ride.RideSince > 40.0)
+		local s_Stuck = (s_Ride.Moved and p_Now - s_Ride.AnchorAt > RIDE_STUCK) or (not s_Ride.Moved and p_Now - s_Ride.RideSince > 60.0)
 		local s_Arrived = _Flat(s_VehiclePos, p_Target) <= RIDE_DISMOUNT or #(p_Leader._FollowWayPoints or {}) == 0
 		if s_Stuck or s_Arrived then
 			m_Logger:Write(string.format('squad %d/%d: %s, dismounting %d m from the objective', p_State.Team, p_State.Squad,
@@ -715,18 +715,46 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		return true
 	end
 
-	-- dismount: everybody out, then the squad forms up and walks on
-	for _, l_Bot in ipairs(p_Alive) do
-		if _InVehicle(l_Bot) then pcall(function() l_Bot:ExitVehicle() end) end
+	-- dismount drill: the vehicle halts, the passengers get out one per tick, the driver last; then the squad
+	-- forms up and walks on. (All seats emptied in one tick on a rolling vehicle crashed VeniceEXT once.)
+	if s_Ride.Stage == 'dismount' then
+		s_Ride.Stage = 'halt'
+		s_Ride.HaltSince = p_Now
+		g_CommanderExecutor:CommandBot(p_Leader, 'halt', {})
 	end
-	g_CommanderExecutor:CommandBot(p_Leader, 'hold', {})
-	Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'dismount', 'dismounted', s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z)
-	_ReleaseVehicle(s_Entity)
-	p_State.Ride = nil
-	p_State.RideBlockedUntil = p_Now + RIDE_RETRY
-	p_State.Phase = 'gather'
-	p_State.GatherSince = p_Now
-	p_State.MovedAt = nil
+	if s_Ride.Stage == 'halt' then
+		local s_Ok2, s_Speed = pcall(function()
+			local s_V = PhysicsEntity(s_Entity).velocity
+			return math.sqrt(s_V.x * s_V.x + s_V.z * s_V.z)
+		end)
+		if (s_Ok2 and s_Speed < 1.0) or p_Now - s_Ride.HaltSince > 6.0 or not _InVehicle(p_Leader) then
+			s_Ride.Stage = 'exit'
+		end
+		return true
+	end
+	if s_Ride.Stage == 'exit' then
+		-- one passenger per tick, then the driver
+		for _, l_Bot in ipairs(p_Alive) do
+			if l_Bot ~= p_Leader and _InVehicle(l_Bot) then
+				pcall(function() l_Bot:ExitVehicle() end)
+				return true
+			end
+		end
+		if _InVehicle(p_Leader) then
+			pcall(function() p_Leader:ExitVehicle() end)
+			return true
+		end
+		-- everybody out
+		g_CommanderExecutor:CommandBot(p_Leader, 'hold', {})
+		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'dismount', 'dismounted', s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z)
+		_ReleaseVehicle(s_Entity)
+		p_State.Ride = nil
+		p_State.RideBlockedUntil = p_Now + RIDE_RETRY
+		p_State.Phase = 'gather'
+		p_State.GatherSince = p_Now
+		p_State.MovedAt = nil
+		return false
+	end
 	return false
 end
 
