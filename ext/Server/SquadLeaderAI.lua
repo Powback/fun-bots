@@ -688,6 +688,22 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			s_Ride.Anchor, s_Ride.AnchorAt = s_VehiclePos:Clone(), p_Now
 		end
 		if not s_Ride.Moved and s_VehiclePos:Distance(s_Ride.Start) >= 5.0 then s_Ride.Moved = true end
+		-- what the driver is doing (while the ride is new in this code): every 10 s
+		if p_Now - (s_Ride.ReportedAt or 0) > 10.0 then
+			s_Ride.ReportedAt = p_Now
+			local s_Ok, s_Line = pcall(function()
+				local s_State = 'other'
+				if g_BotStates ~= nil then
+					for l_Name, l_State in pairs(g_BotStates.States) do if l_State == p_Leader.m_ActiveState then s_State = l_Name end end
+				end
+				local s_Velocity = PhysicsEntity(s_Entity).velocity
+				return string.format('state %s remote %s points %d target %s speed-mode %s seat %s vehicle speed %.1f wait %.1f moved %s',
+					s_State, tostring(p_Leader._RemoteWalk and p_Leader._RemoteWalk.CommandId), #(p_Leader._FollowWayPoints or {}),
+					tostring(p_Leader._TargetPoint ~= nil), tostring(p_Leader.m_ActiveSpeedValue), tostring(p_Leader.m_Player.controlledEntryId),
+					math.sqrt(s_Velocity.x ^ 2 + s_Velocity.z ^ 2), tonumber(p_Leader._VehicleWaitTimer) or -1, tostring(s_Ride.Moved))
+			end)
+			m_Logger:Write(string.format('squad %d/%d ride: %s', p_State.Team, p_State.Squad, s_Ok and s_Line or ('error ' .. tostring(s_Line))))
+		end
 		-- stuck: no progress for RIDE_STUCK once it rolled, or never rolling at all within 40 s
 		local s_Stuck = (s_Ride.Moved and p_Now - s_Ride.AnchorAt > RIDE_STUCK) or (not s_Ride.Moved and p_Now - s_Ride.RideSince > 40.0)
 		local s_Arrived = _Flat(s_VehiclePos, p_Target) <= RIDE_DISMOUNT or #(p_Leader._FollowWayPoints or {}) == 0
