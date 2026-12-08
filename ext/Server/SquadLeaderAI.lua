@@ -103,6 +103,7 @@ function SquadLeaderAI:SetObjective(p_Team, p_Squad, p_Objective)
 	s_State.Objective = p_Objective
 	s_State.OrderId = p_Objective and p_Objective.orderId or s_State.OrderId
 	if not s_Same then
+		if s_State.Ride ~= nil then s_State.Ride.Stage = 'dismount' end
 		s_State.Phase = p_Objective == nil and 'idle' or (p_Objective.kind == 'hold' and 'hold' or 'gather')
 		s_State.GatherSince = nil
 		s_State.Placed = {}
@@ -116,6 +117,7 @@ end
 function SquadLeaderAI:Release(p_Team, p_Squad)
 	local s_State = self.m_Squads[_Key(p_Team, p_Squad)]
 	if s_State == nil then return end
+	self:_ReleaseRide(s_State)
 	s_State.Objective = nil
 	s_State.Phase = 'idle'
 	s_State.Care = nil
@@ -590,9 +592,35 @@ local function _ReleaseVehicle(p_Entity)
 	if s_Ok and s_Id ~= nil then m_VehicleClaims[s_Id] = nil end
 end
 
-local function _InVehicle(p_Bot)
-	return p_Bot.m_Player ~= nil and p_Bot.m_Player.soldier ~= nil and p_Bot.m_Player.controlledControllable ~= nil
-		and p_Bot.m_Player.controlledControllable ~= p_Bot.m_Player.soldier
+local function _InVehicle(p_Bot, p_Entity)
+	local s_Player = p_Bot and p_Bot.m_Player
+	return s_Player ~= nil and s_Player.soldier ~= nil and s_Player.controlledControllable ~= nil
+		and s_Player.controlledControllable ~= s_Player.soldier
+		and (p_Entity == nil or s_Player.controlledControllable == p_Entity)
+end
+
+local function _Driver(p_Bot, p_Entity)
+	return _InVehicle(p_Bot, p_Entity) and p_Bot.m_Player.controlledEntryId == 0
+end
+
+local function _RideCommand(p_Ride, p_Bot, p_Tag, p_Points)
+	g_CommanderExecutor:CommandBot(p_Bot, p_Tag, p_Points)
+	p_Ride.Commands[p_Bot.m_Player.id] = p_Bot._RemoteWalk
+end
+
+function SquadLeaderAI:_ReleaseRide(p_State)
+	local s_Ride = p_State.Ride
+	if s_Ride == nil then return end
+	for l_Id, l_Command in pairs(s_Ride.Commands) do
+		local s_Bot = m_BotManager:GetBotById(l_Id)
+		if s_Bot ~= nil and s_Bot._RemoteWalk == l_Command then
+			s_Bot._RemoteWalk = nil
+			s_Bot._FollowWayPoints = {}
+			s_Bot._TargetPoint, s_Bot._NextTargetPoint = nil, nil
+		end
+	end
+	_ReleaseVehicle(s_Ride.Entity)
+	p_State.Ride = nil
 end
 
 ---Runs the vehicle phases. true = the squad is mounting, riding or dismounting this tick.
@@ -607,7 +635,9 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		if _Flat(s_LeaderPos, p_Target) < RIDE_MIN_DISTANCE or #p_Alive < 2 then return false end
 		local s_Entity = _TransportNear(p_State.Team, s_LeaderPos, p_State.Team .. ':' .. p_State.Squad, p_Now)
 		if s_Entity == nil then return false end
-		p_State.Ride = { Entity = s_Entity, Since = p_Now, Stage = 'mount', Seated = {}, Walked = {} }
+		p_State.Care = nil
+		p_State.Ride = { Entity = s_Entity, DriverId = p_Leader.m_Player.id, Commands = {},
+			Since = p_Now, Stage = 'mount', Seated = {}, Walked = {} }
 		m_Logger:Write(string.format('squad %d/%d: mounting a vehicle %d m away for the %d m to the objective', p_State.Team, p_State.Squad,
 			math.floor(s_Entity.transform.trans:Distance(s_LeaderPos)), math.floor(_Flat(s_LeaderPos, p_Target))))
 		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'mount', 'mounting up', s_LeaderPos.x, s_LeaderPos.y, s_LeaderPos.z)
@@ -615,10 +645,13 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	end
 
 	local s_Entity = s_Ride.Entity
+	if p_Leader == nil or p_Leader.m_Player.id ~= s_Ride.DriverId then
+		s_Ride.Stage = 'dismount'
+	end
+	p_Leader = m_BotManager:GetBotById(s_Ride.DriverId)
 	local s_Ok, s_VehiclePos = pcall(function() return s_Entity.transform.trans:Clone() end)
 	if not s_Ok or s_VehiclePos == nil then
-		_ReleaseVehicle(s_Entity)
-		p_State.Ride = nil
+		self:_ReleaseRide(p_State)
 		p_State.RideBlockedUntil = p_Now + RIDE_RETRY
 		return false
 	end
@@ -627,36 +660,35 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		local s_Aboard = 0
 		for _, l_Bot in ipairs(p_Alive) do
 			local s_Id = l_Bot.m_Player.id
-			if _InVehicle(l_Bot) then
+			if _InVehicle(l_Bot, s_Entity) then
 				s_Aboard = s_Aboard + 1
 				s_Ride.Seated[s_Id] = true
-			elseif _Flat(_Pos(l_Bot), s_VehiclePos) < 6.0 and (l_Bot == p_Leader or _InVehicle(p_Leader)) then
+			elseif not _InVehicle(l_Bot) and _Flat(_Pos(l_Bot), s_VehiclePos) < 6.0 and (l_Bot == p_Leader or _Driver(p_Leader, s_Entity)) then
 				_Unfollow(p_State, l_Bot)
 				-- the driver flag for everybody: without it fun-bots wants one of its own vehicle paths nearby
 				local s_Code = l_Bot:_EnterVehicleEntity(s_Entity, true)
-				if s_Code ~= 0 and l_Bot == p_Leader then
+				if l_Bot == p_Leader and (s_Code ~= 0 or not _Driver(p_Leader, s_Entity)) then
 					-- taken or unusable: forget it and look for another one soon
 					m_Logger:Write(string.format('squad %d/%d: the leader cannot drive it (%d), looking for another', p_State.Team, p_State.Squad, s_Code))
-					_ReleaseVehicle(s_Entity)
-					p_State.Ride = nil
-					p_State.RideBlockedUntil = p_Now + 15.0
-					return false
+					s_Ride.Stage = 'dismount'
+					return true
 				end
-			elseif p_Now - (s_Ride.Walked[s_Id] or 0) > 8.0 then
+			elseif not _InVehicle(l_Bot) and p_Now - (s_Ride.Walked[s_Id] or 0) > 8.0 then
 				s_Ride.Walked[s_Id] = p_Now
 				_Unfollow(p_State, l_Bot)
-				_Walk(l_Bot, 'mount', s_VehiclePos)
+				if _Walk(l_Bot, 'mount', s_VehiclePos) then s_Ride.Commands[s_Id] = l_Bot._RemoteWalk end
 			end
 		end
-		local s_LeaderAboard = _InVehicle(p_Leader)
+		local s_LeaderAboard = _Driver(p_Leader, s_Entity)
 		if s_LeaderAboard and (s_Aboard >= #p_Alive or (s_Ride.LeaderSince ~= nil and p_Now - s_Ride.LeaderSince > 15.0)) then
-			local s_Points, _, s_Note = g_CommanderExecutor:RouteVehicle(p_Leader, p_Target)
+			local s_Points, s_Reach, s_Note = g_CommanderExecutor:RouteVehicle(p_Leader, p_Target)
 			if s_Points == nil then
-				m_Logger:Write(string.format('squad %d/%d: no vehicle route (%s), getting out', p_State.Team, p_State.Squad, tostring(s_Note)))
+				m_Logger:Write(string.format('squad %d/%d: no vehicle route (%s), getting out', p_State.Team, p_State.Squad, tostring(s_Note or s_Reach)))
 				s_Ride.Stage = 'dismount'
 				return true
 			end
-			g_CommanderExecutor:CommandBot(p_Leader, 'ride', s_Points)
+			s_Ride.Reach = s_Reach
+			_RideCommand(s_Ride, p_Leader, 'ride', s_Points)
 			-- fun-bots' driver waits up to 25 s for passengers of its own accord: the squad already waited
 			p_Leader._VehicleWaitTimer = 0.0
 			p_Leader._VehicleWaited = 0.0
@@ -667,11 +699,11 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			m_Logger:Write(string.format('squad %d/%d: rolling with %d aboard, %d way-points', p_State.Team, p_State.Squad, s_Aboard, #s_Points))
 			-- whoever is not aboard walks
 			for _, l_Bot in ipairs(p_Alive) do
-				if not _InVehicle(l_Bot) then _Walk(l_Bot, 'move', p_Target) end
+				if not _InVehicle(l_Bot, s_Entity) then _Walk(l_Bot, 'move', p_Target) end
 			end
 		elseif s_LeaderAboard then
 			s_Ride.LeaderSince = s_Ride.LeaderSince or p_Now
-			g_CommanderExecutor:CommandBot(p_Leader, 'wait', {}) -- the driver waits: no leftover walking points
+			_RideCommand(s_Ride, p_Leader, 'wait', {}) -- the driver waits: no leftover walking points
 		elseif p_Now - s_Ride.Since > MOUNT_TIMEOUT then
 			m_Logger:Write(string.format('squad %d/%d: mounting took too long, walking', p_State.Team, p_State.Squad))
 			s_Ride.Stage = 'dismount'
@@ -680,7 +712,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	end
 
 	if s_Ride.Stage == 'ride' then
-		if not _InVehicle(p_Leader) then
+		if not _Driver(p_Leader, s_Entity) or p_Leader._RemoteWalk ~= s_Ride.Commands[s_Ride.DriverId] then
 			s_Ride.Stage = 'dismount'
 			return true
 		end
@@ -706,7 +738,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		end
 		-- stuck: no progress for RIDE_STUCK once it rolled, or never rolling at all within 40 s
 		local s_Stuck = (s_Ride.Moved and p_Now - s_Ride.AnchorAt > RIDE_STUCK) or (not s_Ride.Moved and p_Now - s_Ride.RideSince > 60.0)
-		local s_Arrived = _Flat(s_VehiclePos, p_Target) <= RIDE_DISMOUNT or #(p_Leader._FollowWayPoints or {}) == 0
+		local s_Arrived = _Flat(s_VehiclePos, s_Ride.Reach) <= 8.0 or #(p_Leader._FollowWayPoints or {}) == 0
 		if s_Stuck or s_Arrived then
 			m_Logger:Write(string.format('squad %d/%d: %s, dismounting %d m from the objective', p_State.Team, p_State.Squad,
 				s_Stuck and 'vehicle stuck' or 'arrived', math.floor(_Flat(s_VehiclePos, p_Target))))
@@ -720,14 +752,16 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	if s_Ride.Stage == 'dismount' then
 		s_Ride.Stage = 'halt'
 		s_Ride.HaltSince = p_Now
-		g_CommanderExecutor:CommandBot(p_Leader, 'halt', {})
+		if p_Leader ~= nil and p_Leader._RemoteWalk == s_Ride.Commands[s_Ride.DriverId] then
+			_RideCommand(s_Ride, p_Leader, 'halt', {})
+		end
 	end
 	if s_Ride.Stage == 'halt' then
 		local s_Ok2, s_Speed = pcall(function()
 			local s_V = PhysicsEntity(s_Entity).velocity
 			return math.sqrt(s_V.x * s_V.x + s_V.z * s_V.z)
 		end)
-		if (s_Ok2 and s_Speed < 1.0) or p_Now - s_Ride.HaltSince > 6.0 or not _InVehicle(p_Leader) then
+		if (s_Ok2 and s_Speed < 1.0) or p_Now - s_Ride.HaltSince > 6.0 or not _Driver(p_Leader, s_Entity) then
 			s_Ride.Stage = 'exit'
 		end
 		return true
@@ -735,22 +769,20 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	if s_Ride.Stage == 'exit' then
 		-- one passenger per tick, then the driver
 		for _, l_Bot in ipairs(p_Alive) do
-			if l_Bot ~= p_Leader and _InVehicle(l_Bot) then
+			if l_Bot ~= p_Leader and _InVehicle(l_Bot, s_Entity) then
 				pcall(function() l_Bot:ExitVehicle() end)
 				return true
 			end
 		end
-		if _InVehicle(p_Leader) then
+		if _InVehicle(p_Leader, s_Entity) then
 			pcall(function() p_Leader:ExitVehicle() end)
 			return true
 		end
 		-- everybody out
-		g_CommanderExecutor:CommandBot(p_Leader, 'hold', {})
 		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'dismount', 'dismounted', s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z)
-		_ReleaseVehicle(s_Entity)
-		p_State.Ride = nil
+		self:_ReleaseRide(p_State)
 		p_State.RideBlockedUntil = p_Now + RIDE_RETRY
-		p_State.Phase = 'gather'
+		p_State.Phase = p_State.Objective == nil and 'idle' or (p_State.Objective.kind == 'hold' and 'hold' or 'gather')
 		p_State.GatherSince = p_Now
 		p_State.MovedAt = nil
 		return false
@@ -882,12 +914,17 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	local s_Objective = p_State.Objective
 	local s_All, s_Alive = _Members(p_State.Team, p_State.Squad)
 	if #s_Alive == 0 then
+		self:_ReleaseRide(p_State)
 		if s_Objective ~= nil and #s_All > 0 and not p_State.Done then _Report(p_State, 'failed', 'squad wiped out') end
 		p_State.Phase = s_Objective and 'gather' or 'idle'
 		p_State.Placed = {}
 		return
 	end
 	local s_Leader = self:_Leader(p_State, s_Alive)
+	if p_State.Ride ~= nil then
+		local s_Target = s_Objective and Vec3(s_Objective.x, s_Objective.y, s_Objective.z) or p_State.Ride.Entity.transform.trans
+		if self:_Vehicle(p_State, s_Leader, s_Alive, s_Target, p_Now) then return end
+	end
 	if s_Leader == nil or s_Objective == nil then return end
 	local s_LeaderPos = _Pos(s_Leader)
 	local s_Target = Vec3(s_Objective.x, s_Objective.y, s_Objective.z)

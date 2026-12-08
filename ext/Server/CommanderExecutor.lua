@@ -286,28 +286,34 @@ end
 function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 	local s_Mesh = m_NavZones:GetVehicleMesh()
 	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no vehicle mesh on this level' end
-	local s_Vehicle = p_Bot.m_Player and p_Bot.m_Player.controlledControllable
-	if s_Vehicle == nil then return nil, 'not in a vehicle' end
+	local s_Player = p_Bot.m_Player
+	local s_Vehicle = s_Player and s_Player.controlledControllable
+	if s_Vehicle == nil or s_Vehicle == s_Player.soldier or s_Player.controlledEntryId ~= 0 then
+		return nil, 'not the vehicle driver'
+	end
 	local s_Here = s_Vehicle.transform.trans
-	local s_From = m_NavZones:Closest(s_Mesh, s_Here)
-	local s_To = m_NavZones:Closest(s_Mesh, p_End)
-	if s_From == nil or s_To == nil then return nil, 'off the vehicle mesh' end
+	local s_From = m_NavZones:Closest(s_Mesh, s_Here, nil, 1.0)
+	if s_From == nil then return nil, 'vehicle attachment is not verified' end
+	local s_First = s_Mesh.Points[s_From]
+	-- No swept vehicle-clearance query is available here. Accept only an existing baked node,
+	-- not a ray-clear centreline or an arbitrary straight shortcut onto the graph.
+	if (s_First.X - s_Here.x) ^ 2 + (s_First.Z - s_Here.z) ^ 2 > 0.01
+		or math.abs(s_First.Y - s_Here.y) > 1.0 then
+		return nil, 'vehicle attachment is not verified'
+	end
+	local s_To = _ClosestInPart(s_Mesh, s_Mesh.Part[s_From], p_End)
+	if s_To == nil or s_To == s_From then return nil, 'no useful reachable vehicle route' end
+	local s_LastPoint = s_Mesh.Points[s_To]
+	local s_StartDistance = math.sqrt((s_Here.x - p_End.x) ^ 2 + (s_Here.z - p_End.z) ^ 2)
+	local s_EndDistance = math.sqrt((s_LastPoint.X - p_End.x) ^ 2 + (s_LastPoint.Z - p_End.z) ^ 2)
+	if s_StartDistance - s_EndDistance < 70.0 then return nil, 'vehicle route makes insufficient progress' end
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed)
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
 	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
 		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = l_Point.Position }
 	end
-	-- A wheeled vehicle cannot turn on the spot: fun-bots throttles a hard turn down to a crawl (0.1 m/s for
-	-- a minute, seen on the Humvees). Points close behind the vehicle are dropped so the first target lies
-	-- ahead of it, as long as the route goes on past them.
-	local s_Forward = s_Vehicle.transform.forward
-	while #s_Points > 2 do
-		local s_Dx, s_Dz = s_Points[1].Position.x - s_Here.x, s_Points[1].Position.z - s_Here.z
-		local s_Distance = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
-		if s_Distance > 25.0 or (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / math.max(0.1, s_Distance) > -0.2 then break end
-		table.remove(s_Points, 1)
-	end
+	-- Preserve every baked corner; heading alone cannot prove a shortcut is drivable.
 	local s_Last = s_Mesh.Points[s_To]
 	return s_Points, Vec3(s_Last.X, s_Last.Y, s_Last.Z), nil
 end
