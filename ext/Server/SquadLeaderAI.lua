@@ -556,9 +556,13 @@ local function _KnownOrGeneric(p_Entity)
 	return VehicleData[s_Name]
 end
 
+---One squad per vehicle: entity instanceId -> { Key = "team:squad", Until }. Four squads walked to the same
+---Humvee and four leaders found its seat taken.
+local m_VehicleClaims = {}
+
 ---A transport the squad can take: the closest land vehicle within RIDE_VEHICLE_RANGE of the leader with a free
----driver seat and room for at least one more, no enemy near it (at main it is ours).
-local function _TransportNear(p_Team, p_Position)
+---driver seat and room for at least one more, not claimed by another squad, no enemy near it (at main it is ours).
+local function _TransportNear(p_Team, p_Position, p_Key, p_Now)
 	local s_Best, s_BestDistance = nil, RIDE_VEHICLE_RANGE
 	local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
 	local s_Entity = s_Iterator:Next()
@@ -567,14 +571,23 @@ local function _TransportNear(p_Team, p_Position)
 			local s_C = ControllableEntity(s_Entity)
 			return s_C.transform.trans:Distance(p_Position), s_C
 		end)
-		if s_Ok and s_Distance < s_BestDistance and s_Controllable.entryCount >= 2
-			and s_Controllable:GetPlayerInEntry(0) == nil and _KnownOrGeneric(s_Controllable) ~= nil
-			and not _EnemyNear(p_Team, s_Controllable.transform.trans, 80.0) then
-			s_Best, s_BestDistance = s_Controllable, s_Distance
+		if s_Ok and s_Distance < s_BestDistance and s_Controllable.entryCount >= 2 then
+			local s_Claim = m_VehicleClaims[s_Controllable.instanceId]
+			local s_Free = s_Claim == nil or s_Claim.Key == p_Key or s_Claim.Until < p_Now
+			if s_Free and s_Controllable:GetPlayerInEntry(0) == nil and _KnownOrGeneric(s_Controllable) ~= nil
+				and not _EnemyNear(p_Team, s_Controllable.transform.trans, 80.0) then
+				s_Best, s_BestDistance = s_Controllable, s_Distance
+			end
 		end
 		s_Entity = s_Iterator:Next()
 	end
+	if s_Best ~= nil then m_VehicleClaims[s_Best.instanceId] = { Key = p_Key, Until = p_Now + 120.0 } end
 	return s_Best
+end
+
+local function _ReleaseVehicle(p_Entity)
+	local s_Ok, s_Id = pcall(function() return p_Entity.instanceId end)
+	if s_Ok and s_Id ~= nil then m_VehicleClaims[s_Id] = nil end
 end
 
 local function _InVehicle(p_Bot)
@@ -592,7 +605,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		p_State.RideChecked = p_Now
 		local s_LeaderPos = _Pos(p_Leader)
 		if _Flat(s_LeaderPos, p_Target) < RIDE_MIN_DISTANCE or #p_Alive < 2 then return false end
-		local s_Entity = _TransportNear(p_State.Team, s_LeaderPos)
+		local s_Entity = _TransportNear(p_State.Team, s_LeaderPos, p_State.Team .. ':' .. p_State.Squad, p_Now)
 		if s_Entity == nil then return false end
 		p_State.Ride = { Entity = s_Entity, Since = p_Now, Stage = 'mount', Seated = {}, Walked = {} }
 		m_Logger:Write(string.format('squad %d/%d: mounting a vehicle %d m away for the %d m to the objective', p_State.Team, p_State.Squad,
@@ -604,6 +617,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	local s_Entity = s_Ride.Entity
 	local s_Ok, s_VehiclePos = pcall(function() return s_Entity.transform.trans:Clone() end)
 	if not s_Ok or s_VehiclePos == nil then
+		_ReleaseVehicle(s_Entity)
 		p_State.Ride = nil
 		p_State.RideBlockedUntil = p_Now + RIDE_RETRY
 		return false
@@ -621,9 +635,11 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 				-- the driver flag for everybody: without it fun-bots wants one of its own vehicle paths nearby
 				local s_Code = l_Bot:_EnterVehicleEntity(s_Entity, true)
 				if s_Code ~= 0 and l_Bot == p_Leader then
-					m_Logger:Write(string.format('squad %d/%d: the leader cannot drive it (%d), walking', p_State.Team, p_State.Squad, s_Code))
+					-- taken or unusable: forget it and look for another one soon
+					m_Logger:Write(string.format('squad %d/%d: the leader cannot drive it (%d), looking for another', p_State.Team, p_State.Squad, s_Code))
+					_ReleaseVehicle(s_Entity)
 					p_State.Ride = nil
-					p_State.RideBlockedUntil = p_Now + RIDE_RETRY
+					p_State.RideBlockedUntil = p_Now + 15.0
 					return false
 				end
 			elseif p_Now - (s_Ride.Walked[s_Id] or 0) > 8.0 then
@@ -641,8 +657,13 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 				return true
 			end
 			g_CommanderExecutor:CommandBot(p_Leader, 'ride', s_Points)
+			-- fun-bots' driver waits up to 25 s for passengers of its own accord: the squad already waited
+			p_Leader._VehicleWaitTimer = 0.0
+			p_Leader._VehicleWaited = 0.0
 			s_Ride.Stage = 'ride'
 			s_Ride.Anchor, s_Ride.AnchorAt = s_VehiclePos:Clone(), p_Now
+			s_Ride.RideSince = p_Now
+			s_Ride.Start = s_VehiclePos:Clone()
 			m_Logger:Write(string.format('squad %d/%d: rolling with %d aboard, %d way-points', p_State.Team, p_State.Squad, s_Aboard, #s_Points))
 			-- whoever is not aboard walks
 			for _, l_Bot in ipairs(p_Alive) do
@@ -666,7 +687,9 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		if s_VehiclePos:Distance(s_Ride.Anchor) >= 3.0 then
 			s_Ride.Anchor, s_Ride.AnchorAt = s_VehiclePos:Clone(), p_Now
 		end
-		local s_Stuck = p_Now - s_Ride.AnchorAt > RIDE_STUCK
+		if not s_Ride.Moved and s_VehiclePos:Distance(s_Ride.Start) >= 5.0 then s_Ride.Moved = true end
+		-- stuck: no progress for RIDE_STUCK once it rolled, or never rolling at all within 40 s
+		local s_Stuck = (s_Ride.Moved and p_Now - s_Ride.AnchorAt > RIDE_STUCK) or (not s_Ride.Moved and p_Now - s_Ride.RideSince > 40.0)
 		local s_Arrived = _Flat(s_VehiclePos, p_Target) <= RIDE_DISMOUNT or #(p_Leader._FollowWayPoints or {}) == 0
 		if s_Stuck or s_Arrived then
 			m_Logger:Write(string.format('squad %d/%d: %s, dismounting %d m from the objective', p_State.Team, p_State.Squad,
@@ -682,6 +705,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	end
 	g_CommanderExecutor:CommandBot(p_Leader, 'hold', {})
 	Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'dismount', 'dismounted', s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z)
+	_ReleaseVehicle(s_Entity)
 	p_State.Ride = nil
 	p_State.RideBlockedUntil = p_Now + RIDE_RETRY
 	p_State.Phase = 'gather'
@@ -1023,7 +1047,6 @@ function SquadLeaderAI:OnEngineUpdate(p_DeltaTime)
 		end
 		-- what vehicle entities exist at all (fun-bots only lists the ones its table knows: RealityMod's may not be)
 		if not self.m_VehiclesListed then
-			self.m_VehiclesListed = true
 			local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
 			local s_Entity = s_Iterator:Next()
 			local s_Count = 0
@@ -1043,6 +1066,7 @@ function SquadLeaderAI:OnEngineUpdate(p_DeltaTime)
 				s_Entity = s_Iterator:Next()
 			end
 			m_Logger:Write(string.format('vehicle entities: %d', s_Count))
+			if s_Count > 0 then self.m_VehiclesListed = true end
 		end
 		-- vehicles the squads could take, per team: how many fun-bots knows of, and the nearest to a leader
 		if g_GameDirector ~= nil then
