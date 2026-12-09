@@ -991,12 +991,22 @@ function NavZones:VehicleCheckStep()
 					s_Points[l_Index].Y = l_Y
 					s_Points[l_Index].Position = Vec3(s_Points[l_Index].X, l_Y, s_Points[l_Index].Z)
 				end
-				-- the corners follow their endpoints (probing each made kerb noise into steps)
+				-- the corners follow their endpoints (probing each made kerb noise into steps), by distance along the
+				-- chain: by index, a short segment took half the drop and a 0.7 bank read as a grade over 0.85
 				for _, l_Item in ipairs(s_Check.Edges) do
 					local s_Corners = l_Item.Edge.Corners or {}
-					local s_A, s_B = s_Points[l_Item.A], s_Points[l_Item.B]
-					for l_Index, l_Corner in ipairs(s_Corners) do
-						l_Corner.y = s_A.Y + (s_B.Y - s_A.Y) * l_Index / (#s_Corners + 1)
+					if #s_Corners > 0 then
+						local s_A, s_B = s_Points[l_Item.A], s_Points[l_Item.B]
+						local s_Along, s_Total, s_Px, s_Pz = {}, 0.0, s_A.X, s_A.Z
+						for l_Index, l_Corner in ipairs(s_Corners) do
+							s_Total = s_Total + math.sqrt((l_Corner.x - s_Px) ^ 2 + (l_Corner.z - s_Pz) ^ 2)
+							s_Along[l_Index] = s_Total
+							s_Px, s_Pz = l_Corner.x, l_Corner.z
+						end
+						s_Total = s_Total + math.sqrt((s_B.X - s_Px) ^ 2 + (s_B.Z - s_Pz) ^ 2)
+						for l_Index, l_Corner in ipairs(s_Corners) do
+							l_Corner.y = s_A.Y + (s_B.Y - s_A.Y) * s_Along[l_Index] / math.max(0.01, s_Total)
+						end
 					end
 				end
 				s_Check.HeightsDone = true
