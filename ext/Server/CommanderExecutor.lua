@@ -158,9 +158,7 @@ end
 
 local OFF_TARGET = 25.0  -- metres: past this the bot walks to the closest reachable point and stops there
 local START_RANGE = 40.0 -- metres around the bot searched for a way onto the mesh
-local BRIDGE_TRIGGER = 60.0 -- metres: when the bot's own part gets no closer than this, cross to the target's part
-local BRIDGE_STEP = 15.0  -- metres between the points of an off-mesh walk
-local MAX_BRIDGE = 900.0  -- metres: longest straight walk off the mesh
+local ISLAND_REPORT = 60.0 -- metres: a bot's mesh part ending this far from the target is reported as an island
 
 ---The mesh point closest to p_Position among the points of one connected part. The mesh falls apart into
 ---parts (Mesh.Part[point]) and a route only exists inside one, so the geometrically closest point to a
@@ -219,36 +217,27 @@ local function _Route(p_Bot, p_End)
 	end
 	if s_To == nil then return nil, 'nothing reachable from where the bot is' end
 
-	-- The bot's own part does not get near the target (RealityMod's main bases lie on islands of a mesh
-	-- made for the vanilla layouts): walk straight over the terrain to the part the target lies in, then
-	-- route over that part. Ground height is ray-cast every BRIDGE_STEP metres.
+	-- The bot's own part does not reach the target's part: the mesh has an island there, a bake defect (the
+	-- mesh is baked from the layout the server loads; a gap the game does not have is fixed in the bake).
+	-- Reported once per pair of parts with both ends; the bot routes as far as its own part goes. This used
+	-- to walk straight over the terrain to the other part, which hid the islands.
 	local s_Points = {}
 	local s_BridgeNote = nil
-	if math.sqrt(s_ToDistance) > BRIDGE_TRIGGER then
+	if math.sqrt(s_ToDistance) > ISLAND_REPORT then
 		local s_TargetPoint = m_NavZones:Closest(s_Mesh, p_End)
 		local s_TargetPart = s_TargetPoint ~= nil and s_Mesh.Part[s_TargetPoint] or nil
-		if s_TargetPart ~= nil and s_TargetPart ~= s_Mesh.Part[s_From] then
-			local s_Entry = _ClosestInPart(s_Mesh, s_TargetPart, s_Here)
-			local s_End = _ClosestInPart(s_Mesh, s_TargetPart, p_End)
-			if s_Entry ~= nil and s_End ~= nil then
-				local s_EndPoint = s_Mesh.Points[s_End]
-				local s_EndDistance = (s_EndPoint.X - p_End.x) ^ 2 + (s_EndPoint.Z - p_End.z) ^ 2
-				local s_EntryPoint = s_Mesh.Points[s_Entry]
-				local s_Length = math.sqrt((s_EntryPoint.X - s_Here.x) ^ 2 + (s_EntryPoint.Z - s_Here.z) ^ 2)
-				if s_EndDistance < s_ToDistance and s_Length <= MAX_BRIDGE then
-					local s_Steps = math.max(1, math.ceil(s_Length / BRIDGE_STEP))
-					for l_Step = 1, s_Steps do
-						local s_T = l_Step / s_Steps
-						local s_X = s_Here.x + (s_EntryPoint.X - s_Here.x) * s_T
-						local s_Z = s_Here.z + (s_EntryPoint.Z - s_Here.z) * s_T
-						local s_Ground = _Ground(s_X, 0, s_Z)
-							or Vec3(s_X, s_Here.y + (s_EntryPoint.Y - s_Here.y) * s_T, s_Z)
-						s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = s_Ground }
-					end
-					s_From, s_To, s_ToDistance = s_Entry, s_End, s_EndDistance
-					s_BridgeNote = string.format('%d m off the mesh first', math.floor(s_Length))
-				end
+		local s_OwnPart = s_Mesh.Part[s_From]
+		if s_TargetPart ~= nil and s_TargetPart ~= s_OwnPart then
+			self.m_IslandReports = self.m_IslandReports or {}
+			local s_Key = tostring(s_OwnPart) .. '>' .. tostring(s_TargetPart)
+			if not self.m_IslandReports[s_Key] then
+				self.m_IslandReports[s_Key] = true
+				local s_Reach = s_Mesh.Points[s_To]
+				m_Logger:Write(string.format('walk mesh island: a bot at (%.0f,%.0f,%.0f) in part %s (%d points) cannot reach part %s (%d points) at (%.0f,%.0f,%.0f); its part ends at (%.0f,%.0f,%.0f), %.0f m short',
+					s_Here.x, s_Here.y, s_Here.z, tostring(s_OwnPart), s_Mesh.PartSize[s_OwnPart] or 0, tostring(s_TargetPart), s_Mesh.PartSize[s_TargetPart] or 0,
+					p_End.x, p_End.y, p_End.z, s_Reach.X, s_Reach.Y, s_Reach.Z, math.sqrt(s_ToDistance)))
 			end
+			s_BridgeNote = 'the mesh part ends short of the target'
 		end
 	end
 
