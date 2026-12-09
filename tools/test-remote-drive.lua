@@ -80,7 +80,7 @@ velocity = { x = 0, y = 0, z = 5.0 }
 NOW = 107.0; vm:_UpdateRemoteDrive(b); assert(b._RemoteStallSince == nil and b._RemoteReversals == 0)
 
 -- 4b. a point well behind and the vehicle moving backwards: the reverse is kept up beyond its 4 s
-local d = bot({ pt(0, -20), pt(0, -60) }); velocity = { x = 0, y = 0, z = -2.0 }
+local d = bot({ pt(0, -20), pt(0, -60) }); velocity = { x = 0, y = 0, z = -1.0 }
 NOW = 300.0; vm:_UpdateRemoteDrive(d); assert(d.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and d._RemoteReverseSteer == true)
 NOW = 303.5; vm:_UpdateRemoteDrive(d); NOW = 304.5; vm:_UpdateRemoteDrive(d)
 assert(d.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and d._RemoteReverseUntil >= 305.0, 'keeps backing while the point is behind and it moves')
