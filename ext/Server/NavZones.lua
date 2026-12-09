@@ -1155,6 +1155,17 @@ function NavZones:_VerifyStep()
 						end
 						if s_Why == nil then s_V.CoverAgree = s_V.CoverAgree + 1 else
 							s_V.CoverWrong = s_V.CoverWrong + 1
+							if #s_V.CoverFirst < VERIFY_REPORT_LINES and s_Low and s_Why == 'none' then
+								-- does the engine's sideways ray miss a shallow slope? the ground 1.3 m out (down from 10 m
+								-- above) against the ray height, and the 0.5 m ray again from 0.3 m higher
+								local s_GX, s_GZ = s_P.X + s_D[1] * 1.3, s_P.Z + s_D[2] * 1.3
+								local s_GOk, s_GHits = pcall(function()
+									return RaycastManager:CollisionRaycast(Vec3(s_GX, s_P.Y + 10.0, s_GZ), Vec3(s_GX, s_P.Y - 10.0, s_GZ), 1, 0, s_Flags)
+								end)
+								local s_GY = (s_GOk and s_GHits ~= nil and #s_GHits > 0 and s_GHits[1].position) and (s_GHits[1].position.y - s_P.Y) or nil
+								s_Budget = s_Budget - 1
+								s_Why = string.format('none,g1.3%s,h0.8%s', s_GY and string.format('%+.2f', s_GY) or '?', face(0.8, COVER_HIT) or '-')
+							end
 							if #s_V.CoverFirst < VERIFY_REPORT_LINES then
 								s_V.CoverFirst[#s_V.CoverFirst + 1] = string.format('(%.0f,%.0f,%.0f)b%d%s:%s', s_P.X, s_P.Y, s_P.Z, l_Bit, s_High and 'H' or 'L', s_Why)
 							end
