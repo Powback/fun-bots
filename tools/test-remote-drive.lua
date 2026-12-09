@@ -60,7 +60,21 @@ NOW = 100.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpe
 NOW = 102.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal, 'still trying at 2 s')
 NOW = 103.5; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and b._RemoteReversals == 1, 'backs up after 3 s')
 NOW = 105.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
-NOW = 106.5; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal and b._RemoteReverseUntil == nil, 'forward again after 2.5 s')
+-- an obstacle straight ahead (the point is ahead): the full 4 s back, then forward again
+NOW = 107.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards, 'full reverse when the point is ahead')
+NOW = 107.6; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal and b._RemoteReverseUntil == nil, 'forward again after 4 s')
+-- a point beside the vehicle (86 degrees) that stalls it: backing up to steer; it stops as soon as the point is ahead
+local c = bot({ pt(30, 2), pt(60, 2) }); velocity = { x = 0, y = 0, z = 0.3 }
+NOW = 200.0; vm:_UpdateRemoteDrive(c); NOW = 203.5; vm:_UpdateRemoteDrive(c)
+assert(c.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and c._RemoteReverseSteer == true, 'backs up to bring the side point ahead')
+NOW = 205.0; vm:_UpdateRemoteDrive(c); assert(c.m_ActiveSpeedValue == BotMoveSpeeds.Backwards, 'still backing: the point is still beside it')
+c._FollowWayPoints = { pt(0, 30), pt(0, 60) } -- the nose came round: the point is ahead now
+NOW = 205.5; vm:_UpdateRemoteDrive(c); assert(c.m_ActiveSpeedValue == BotMoveSpeeds.Normal and c._RemoteReverseUntil == nil, 'reverse ends once the point is ahead')
+-- moving again clears the stall and the count
+velocity = { x = 0, y = 0, z = 5.0 }
+NOW = 206.0; vm:_UpdateRemoteDrive(c); assert(c._RemoteStallSince == nil and c._RemoteReversals == 0)
+b = bot({ pt(0, 30), pt(0, 60) }); velocity = { x = 0, y = 0, z = 0.2 }
+NOW = 106.5; vm:_UpdateRemoteDrive(b)
 -- moving again clears the stall and the count
 velocity = { x = 0, y = 0, z = 5.0 }
 NOW = 107.0; vm:_UpdateRemoteDrive(b); assert(b._RemoteStallSince == nil and b._RemoteReversals == 0)

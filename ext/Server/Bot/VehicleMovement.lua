@@ -409,6 +409,8 @@ local REMOTE_DRIVE_LOOKAHEAD = 4
 local REMOTE_DRIVE_SKIP = 10.0        -- metres: a first point this near and off the nose is skipped for the next one
 local REMOTE_DRIVE_STALL_SPEED = 0.8 -- m/s: slower than this with the throttle on counts as standing
 local REMOTE_DRIVE_STALL_TIME = 3.0  -- seconds standing before the vehicle backs up
+local REMOTE_DRIVE_REVERSE_MAX = 4.0 -- seconds of backing up at most per attempt
+local REMOTE_DRIVE_REVERSE_DONE_DOT = 0.5 -- the point is this far ahead (60 degrees): stop backing up
 
 ---Driven by the debug-server (Debug/BotWalker.lua, command drive): along the points it was given, to the last one. No
 ---obstacle handling: where the vehicle gets stuck is the answer.
@@ -473,14 +475,19 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	local s_Dot, s_Length = dotTo(s_Points[1])
 	local s_Velocity = PhysicsEntity(s_Vehicle).velocity
 	local s_Speed = math.sqrt(s_Velocity.x * s_Velocity.x + s_Velocity.z * s_Velocity.z)
-	if s_Length > 1.0 and s_Dot < -0.1 and s_Speed < 2.0 then
-		p_Bot._RemoteReverseUntil = p_Bot._RemoteReverseUntil or (s_Now + 2.5)
+	if s_Length > 1.0 and s_Dot < -0.1 and s_Speed < 2.0 and p_Bot._RemoteReverseUntil == nil then
+		p_Bot._RemoteReverseUntil = s_Now + REMOTE_DRIVE_REVERSE_MAX
+		p_Bot._RemoteReverseSteer = true
 	end
 	if p_Bot._RemoteReverseUntil == nil then
+		-- standing (or crawling at full steering lock) with the throttle on: the point is beside the parking bay
+		-- (measured: 5-9 m away at 73-86 degrees, yaw +-1.0, 0.6 m/s), so back out until it is ahead
 		if s_Speed < REMOTE_DRIVE_STALL_SPEED then
 			p_Bot._RemoteStallSince = p_Bot._RemoteStallSince or s_Now
 			if s_Now - p_Bot._RemoteStallSince > REMOTE_DRIVE_STALL_TIME then
-				p_Bot._RemoteReverseUntil = s_Now + 2.5
+				p_Bot._RemoteReverseUntil = s_Now + REMOTE_DRIVE_REVERSE_MAX
+				-- backing up to get the point ahead (steer), or straight back from an obstacle ahead (full time)
+				p_Bot._RemoteReverseSteer = s_Dot < REMOTE_DRIVE_REVERSE_DONE_DOT
 				p_Bot._RemoteStallSince = nil
 				p_Bot._RemoteReversals = (p_Bot._RemoteReversals or 0) + 1
 			end
@@ -490,7 +497,9 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 		end
 	end
 	if p_Bot._RemoteReverseUntil ~= nil then
-		if s_Now < p_Bot._RemoteReverseUntil then
+		-- reverse ends early once the point is within 60 degrees of the nose (a full reverse would overshoot)
+		local s_Done = p_Bot._RemoteReverseSteer and s_Dot > REMOTE_DRIVE_REVERSE_DONE_DOT and s_Now > p_Bot._RemoteReverseUntil - REMOTE_DRIVE_REVERSE_MAX + 0.8
+		if s_Now < p_Bot._RemoteReverseUntil and not s_Done then
 			p_Bot.m_ActiveSpeedValue = BotMoveSpeeds.Backwards
 		else
 			p_Bot._RemoteReverseUntil = nil
@@ -696,6 +705,19 @@ function VehicleMovement:UpdateTargetMovementVehicle(p_Bot, p_DeltaTime)
 		end
 		local s_AtanDzDx = math.atan(s_DifferenceY, s_DifferenceX)
 		local s_Yaw = (s_AtanDzDx > math.pi / 2) and (s_AtanDzDx - math.pi / 2) or (s_AtanDzDx + 3 * math.pi / 2)
+		-- Backing up (remote drive): with the wheels turned towards the point the rear goes there and the nose
+		-- swings away. Mirror the steering about the current heading so the nose comes round to the point.
+		if p_Bot._RemoteReverseUntil ~= nil then
+			local s_Ok, s_Current = pcall(function()
+				return -p_Bot.m_Player.controlledControllable.transform:ToQuatTransform(false).rotation:ToEuler().x
+			end)
+			if s_Ok and s_Current ~= nil then
+				local s_Delta = s_Yaw - s_Current
+				while s_Delta > math.pi do s_Delta = s_Delta - 2 * math.pi end
+				while s_Delta < -math.pi do s_Delta = s_Delta + 2 * math.pi end
+				s_Yaw = s_Current - s_Delta
+			end
+		end
 		p_Bot._TargetYaw = s_Yaw
 		p_Bot._TargetYawMovementVehicle = s_Yaw
 	end
