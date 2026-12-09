@@ -1038,6 +1038,8 @@ end
 ---they sit in, so UpdateWeaponSelection selects that slot instead of fun-bots' fixed one.
 ---@param p_Bot Bot
 ---@return string summary
+local READ_WEAPON_ALIASES = { MedicBag = 'Medkit', Defibrillator = 'Defib', AmmoBag = 'Ammobag', RepairTool = 'Repairtool' }
+
 function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 	local s_Soldier = p_Bot.m_Player and p_Bot.m_Player.soldier
 	if s_Soldier == nil or s_Soldier.weaponsComponent == nil then return 'no soldier' end
@@ -1051,6 +1053,8 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 		if s_Ok and s_Weapon ~= nil and s_Weapon.name ~= nil and s_Weapon.name ~= '' then
 			local s_Parts = s_Weapon.name:split('/')
 			local s_Name = s_Parts[#s_Parts]:gsub('^U_', '')
+			-- RealityMod's asset names for the gadgets fun-bots lists under other names
+			s_Name = READ_WEAPON_ALIASES[s_Name] or s_Name
 			local s_Entry = m_WeaponList:getWeapon(s_Name)
 			if s_Entry ~= nil then
 				local s_Type = s_Entry.type
@@ -1084,7 +1088,7 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 					p_Bot.m_Primary = s_New
 					s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '(learned)'
 				else
-					s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '?'
+					s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '?(' .. tostring(s_New):sub(1, 60) .. ')'
 				end
 			else
 				s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '?'
