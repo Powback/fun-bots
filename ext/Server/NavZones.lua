@@ -735,6 +735,8 @@ local VERIFY_REPORT_LINES = 40
 -- the bake's cover directions as unit vectors (bit b = 45 degree steps from +x toward +z); declared before the
 -- verifier that uses them (after it, Lua read a nil global and the whole check failed in attempt 42)
 -- the bake's cover directions as unit vectors (bit b)
+-- the bake's cover reaches (rm14+): a face counts within COVER_HIT, LOW needs the line clear at 1.7 m to COVER_CLEAR
+local COVER_HIT, COVER_CLEAR, COVER_SAMPLE = 1.5, 1.85, 8
 local COVER_DIRS = { { 1, 0 }, { 0.7071, 0.7071 }, { 0, 1 }, { -0.7071, 0.7071 }, { -1, 0 }, { -0.7071, -0.7071 }, { 0, -1 }, { 0.7071, -0.7071 } }
 
 -- Ground truth for a base: after the edge check, every 2 m cell of these boxes is probed for the ground and
@@ -1088,34 +1090,48 @@ function NavZones:_VerifyStep()
 				end
 			end
 		elseif s_V.Stage == 'cover' then
-			-- the bake's directional cover against the engine: from every walk point with a mask, per masked
-			-- direction a ray 1.8 m out; HIGH needs a face at 1.4 m, LOW a face at 0.5 m and none at 1.7 m
+			-- the bake's directional cover against the engine, with the bake's own reaches (rm14+): HIGH = a face at
+			-- 1.4 m within COVER_HIT; LOW = a face at 0.5 m within COVER_HIT and none at 1.7 m within COVER_CLEAR.
+			-- Masked directions are checked on every point (wrongly marked); unmasked ones on every COVER_SAMPLE-th
+			-- point (missed: the engine has HIGH cover the bake did not mark).
 			local s_P = self._Mesh and self._Mesh.Points[s_V.Index] or nil
 			if s_P == nil then
 				s_V.Stage = 'vehicle'
 				s_V.Index = 1
 			else
+				local s_Sampled = s_V.Index % COVER_SAMPLE == 0
 				s_V.Index = s_V.Index + 1
 				s_V.CoverAgree = s_V.CoverAgree or 0
 				s_V.CoverWrong = s_V.CoverWrong or 0
+				s_V.CoverMissed = s_V.CoverMissed or 0
+				s_V.CoverSampled = s_V.CoverSampled or 0
 				s_V.CoverFirst = s_V.CoverFirst or {}
+				s_V.MissedFirst = s_V.MissedFirst or {}
 				for l_Bit = 0, 7 do
 					local s_High = ((s_P.CoverHigh or 0) & (1 << l_Bit)) ~= 0
 					local s_Low = ((s_P.CoverLow or 0) & (1 << l_Bit)) ~= 0
+					local s_D = COVER_DIRS[l_Bit + 1]
+					local function face(p_H, p_Reach)
+						s_Budget = s_Budget - 1
+						local s_Ok, s_Hits = pcall(function()
+							return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + p_H, s_P.Z), Vec3(s_P.X + s_D[1] * p_Reach, s_P.Y + p_H, s_P.Z + s_D[2] * p_Reach), 1, 0, s_Flags)
+						end)
+						return s_Ok and s_Hits ~= nil and #s_Hits > 0
+					end
 					if s_High or s_Low then
-						local s_D = COVER_DIRS[l_Bit + 1]
-						local function face(p_H)
-							s_Budget = s_Budget - 1
-							local s_Ok, s_Hits = pcall(function()
-								return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + p_H, s_P.Z), Vec3(s_P.X + s_D[1] * 1.8, s_P.Y + p_H, s_P.Z + s_D[2] * 1.8), 1, 0, s_Flags)
-							end)
-							return s_Ok and s_Hits ~= nil and #s_Hits > 0
-						end
-						local s_Ok = s_High and face(1.4) or (s_Low and face(0.5) and not face(1.7))
+						local s_Ok = s_High and face(1.4, COVER_HIT) or (s_Low and face(0.5, COVER_HIT) and not face(1.7, COVER_CLEAR))
 						if s_Ok then s_V.CoverAgree = s_V.CoverAgree + 1 else
 							s_V.CoverWrong = s_V.CoverWrong + 1
 							if #s_V.CoverFirst < VERIFY_REPORT_LINES then
 								s_V.CoverFirst[#s_V.CoverFirst + 1] = string.format('(%.0f,%.0f,%.0f)b%d%s', s_P.X, s_P.Y, s_P.Z, l_Bit, s_High and 'H' or 'L')
+							end
+						end
+					elseif s_Sampled then
+						s_V.CoverSampled = s_V.CoverSampled + 1
+						if face(1.4, COVER_HIT) then
+							s_V.CoverMissed = s_V.CoverMissed + 1
+							if #s_V.MissedFirst < VERIFY_REPORT_LINES then
+								s_V.MissedFirst[#s_V.MissedFirst + 1] = string.format('(%.0f,%.0f,%.0f)b%d', s_P.X, s_P.Y, s_P.Z, l_Bit)
 							end
 						end
 					end
@@ -1156,6 +1172,8 @@ function NavZones:_VerifyStep()
 			end
 			m_CheckLogger:Write(string.format('nav verify cover directions: %d agree, %d disagree with the engine; first: %s',
 				s_V.CoverAgree or 0, s_V.CoverWrong or 0, table.concat(s_V.CoverFirst or {}, ' ')))
+			m_CheckLogger:Write(string.format('nav verify cover missed: %d of %d sampled unmasked directions have HIGH cover in the engine; first: %s',
+				s_V.CoverMissed or 0, s_V.CoverSampled or 0, table.concat(s_V.MissedFirst or {}, ' ')))
 			local s_KindList = {}
 			for l_Kind, l_Count in pairs(s_V.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
 			table.sort(s_KindList)

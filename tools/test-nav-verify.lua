@@ -23,7 +23,7 @@ package.preload['NodeCollection'] = function() return {} end
 package.preload['__shared/Utils/MinHeap'] = function() return dofile(HERE .. '/ext/Shared/Utils/MinHeap.lua') end
 -- the engine: ground at 0 everywhere except a 3 m pad at z 100 (the bake put the points at 0 there); a wall
 -- across the line at x 5 for z in [-1, 1], a dynamic prop across the line at x 5 for z in [49, 51]
-local walls = { { 5, -1, 1, 'StaticPhysicsEntity' }, { 5, 49, 51, 'DynamicPhysicsEntity' }, { 1, 199, 201, 'StaticPhysicsEntity' } } -- the last: a face 1 m to +x of the cover point
+local walls = { { 5, -1, 1, 'StaticPhysicsEntity' }, { 5, 49, 51, 'DynamicPhysicsEntity' }, { 1, 199, 201, 'StaticPhysicsEntity' }, { 1, 699, 701, 'StaticPhysicsEntity' } } -- the last: a wall the bake did not mark (point 8) -- the last: a face 1 m to +x of the cover point
 RaycastManager = { CollisionRaycast = function(_, p_From, p_To)
 	if p_From.x == p_To.x and p_From.z == p_To.z then
 		local y = math.abs(p_From.z - 100) < 2 and 3 or 0
@@ -43,7 +43,7 @@ local nz = dofile(HERE .. '/ext/Server/NavZones.lua')
 local vp = { { 0, 0, 0, 55, 0, 0 }, { 10, 0, 0, 55, 0, 0 }, { 0, 0, 50, 55, 0, 0 }, { 10, 0, 50, 55, 0, 0 },
 	{ 0, 0, 100, 55, 0, 0 }, { 10, 0, 100, 55, 0, 0 } }
 local ve = { { 0, 1, 10, {}, 0, {}, 0 }, { 2, 3, 10, {}, 0, {}, 0 }, { 4, 5, 10, {}, 0, {}, 0 } }
-nz:_Build({ points = { { 0, 0, 0, 5, 0, 0 }, { 0, 0, 100, 5, 0, 0 }, { 0, 0, 200, 5, 1, 16, 0, 1 }, { 0, 0, 300, 5, 1, 16, 0, 4 } }, edges = {}, zones = {}, vehicle = { points = vp, edges = ve } })
+nz:_Build({ points = { { 0, 0, 0, 5, 0, 0 }, { 0, 0, 100, 5, 0, 0 }, { 0, 0, 200, 5, 1, 16, 0, 1 }, { 0, 0, 300, 5, 1, 16, 0, 4 }, { 0, 0, 400, 5, 0, 0 }, { 0, 0, 500, 5, 0, 0 }, { 0, 0, 600, 5, 0, 0 }, { 0, 0, 700, 5, 0, 0 } }, edges = {}, zones = {}, vehicle = { points = vp, edges = ve } })
 local n = 0
 while not nz:VehicleCheckStep() do n = n + 1; assert(n < 200) end
 local mesh, walk = nz:GetVehicleMesh(), nz:GetMesh()
@@ -51,8 +51,9 @@ for i = 1, 6 do assert(mesh.Points[i].Y == 0, 'no vehicle point moved') end
 assert(walk.Points[2].Y == 0, 'no walk point moved')
 for a = 1, 6 do for _, e in ipairs(mesh.Neighbours[a]) do assert(not e.Removed, 'no edge removed') end end
 local function line(p) for _, l in ipairs(logged) do if l:find(p) then return l end end end
-assert(line('nav verify walk heights: 1 of 4 points'), tostring(line('nav verify walk')))
+assert(line('nav verify walk heights: 1 of 8 points'), tostring(line('nav verify walk')))
 assert(line('nav verify cover directions: 1 agree, 1 disagree'), tostring(line('nav verify cover')))
+assert(line('nav verify cover missed: 3 of 8 sampled.*b0.*b1.*b7'), tostring(line('nav verify cover missed')))
 assert(line('nav verify vehicle heights: 2 of 6 points'), tostring(line('nav verify vehicle heights')))
 assert(line('nav verify vehicle edges: 1 of 3 meet a static face'), tostring(line('nav verify vehicle edges')))
 assert(line('nav verify blocked edges: 5,0,Sc'), tostring(line('nav verify blocked edges')))
