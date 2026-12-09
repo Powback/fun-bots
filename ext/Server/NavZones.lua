@@ -745,6 +745,32 @@ function NavZones:VehicleCheckStep()
 		if s_Item == nil then
 			self._VehicleCheckDone = true
 			_ComputeParts(s_Mesh)
+			-- ground truth for the heights: a ray down through every vehicle point; the mesh height is the bake's
+			-- floor, the hit is the engine's. Where they differ by more than 1.5 m the bake saw other ground (XP1_001
+			-- US main: vehicles stood 5 m above the mesh, the bake's terrain tiles there carry no height samples).
+			local s_Off, s_Worst, s_Probed = 0, {}, 0
+			for l_Index = 1, #s_Points do
+				local s_P = s_Points[l_Index]
+				local s_Ok2, s_Hits2 = pcall(function()
+					return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + 25.0, s_P.Z), Vec3(s_P.X, s_P.Y - 25.0, s_P.Z), 1, 0, s_Flags)
+				end)
+				if s_Ok2 and s_Hits2 ~= nil and #s_Hits2 > 0 and s_Hits2[1].position ~= nil then
+					s_Probed = s_Probed + 1
+					local s_Dy = s_Hits2[1].position.y - s_P.Y
+					if math.abs(s_Dy) > 1.5 then
+						s_Off = s_Off + 1
+						local s_KindOk, s_Kind2 = pcall(function() return s_Hits2[1].rigidBody and s_Hits2[1].rigidBody.typeInfo.name or 'terrain' end)
+						s_Worst[#s_Worst + 1] = { Dy = s_Dy, Index = l_Index, Kind = s_KindOk and s_Kind2 or '?' }
+					end
+				end
+			end
+			table.sort(s_Worst, function(p_A, p_B) return math.abs(p_A.Dy) > math.abs(p_B.Dy) end)
+			local s_Lines = {}
+			for l_Index = 1, math.min(12, #s_Worst) do
+				local s_W = s_Worst[l_Index]; local s_P = s_Points[s_W.Index]
+				s_Lines[#s_Lines + 1] = string.format('%d(%.0f,%.0f,%.0f)%+.1f %s', s_W.Index, s_P.X, s_P.Y, s_P.Z, s_W.Dy, s_W.Kind)
+			end
+			m_CheckLogger:Write(string.format('vehicle mesh heights vs engine ground: %d of %d points off by > 1.5 m; worst: %s', s_Off, s_Probed, table.concat(s_Lines, '; ')))
 			local s_KindList, s_HeightList = {}, {}
 			for l_Kind, l_Count in pairs(s_Check.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
 			for l_Band, l_Count in pairs(s_Check.Heights) do s_HeightList[#s_HeightList + 1] = l_Band .. ' ' .. l_Count end
