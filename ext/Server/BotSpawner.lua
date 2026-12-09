@@ -1055,7 +1055,7 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 			local s_Name = s_Parts[#s_Parts]:gsub('^U_', '')
 			-- RealityMod's asset names for the gadgets fun-bots lists under other names
 			s_Name = READ_WEAPON_ALIASES[s_Name] or s_Name
-			local s_Entry = m_WeaponList:getWeapon(s_Name)
+			local s_Entry = m_WeaponList:getWeapon(s_Name, true)
 			if s_Entry ~= nil then
 				local s_Type = s_Entry.type
 				if s_Type == WeaponTypes.Rocket or s_Type == WeaponTypes.MissileLand or s_Type == WeaponTypes.MissileAir then

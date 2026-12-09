@@ -584,7 +584,7 @@ end
 
 ---@param p_Name string
 ---@return Weapon?
-function WeaponList:getWeapon(p_Name)
+function WeaponList:getWeapon(p_Name, p_Quiet)
 	local s_RetWeapon = nil
 	local s_AllPossibleWeapons = {}
 
@@ -609,7 +609,8 @@ function WeaponList:getWeapon(p_Name)
 	elseif #s_AllPossibleWeapons > 0 then
 		return s_AllPossibleWeapons[MathUtils:GetRandomInt(1, #s_AllPossibleWeapons)]
 	else
-		m_Logger:Warning('Weapon not found: ' .. tostring(p_Name))
+		-- quiet for callers with a fallback of their own (the RealityMod loadout read learns the weapon from its asset)
+		if not p_Quiet then m_Logger:Warning('Weapon not found: ' .. tostring(p_Name)) end
 		return nil
 	end
 end
