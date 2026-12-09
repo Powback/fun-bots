@@ -728,6 +728,8 @@ local VEHICLE_WALL_SCAN = {
 local VEHICLE_WALL_SCAN_STEP = 2.0
 local VEHICLE_WALL_SCAN_PER_CALL = 100
 
+local VEHICLE_STEP_MAX = 0.8   -- a height step between an edge's ends above this is probed at the midpoint (wall top vs ramp)
+local VEHICLE_GRADE_MAX = 0.6  -- rise over run above this is never driven (the bake's VEHICLE_GRADE)
 local VEHICLE_NARROW_HALF_WIDTH = 1.6 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide, a BTR 2.9)
 -- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
 -- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
@@ -1045,10 +1047,41 @@ function NavZones:VehicleCheckStep()
 		local s_Chain = { Vec3(s_A.X, s_A.Y, s_A.Z) }
 		for _, l_Corner in ipairs(s_Item.Edge.Corners or {}) do s_Chain[#s_Chain + 1] = l_Corner end
 		s_Chain[#s_Chain + 1] = Vec3(s_B.X, s_B.Y, s_B.Z)
-		local s_Kind, s_Where, s_CentreHit, s_Rays = _EdgeHit(s_Chain, VEHICLE_HALF_WIDTH, s_Flags)
-		s_Check.Segments = s_Check.Segments + s_Rays
-		s_Budget = s_Budget - s_Rays
 		s_Item.Chain = s_Chain
+		-- The heights first: the snap takes the first surface from above, so a point on a wall top or a
+		-- container roof sits metres above its neighbours and the sloped rays to it clear the wall face
+		-- (XP1_001: every US ride of attempt 20 chased a point 3 m up on the park's south wall). A step above
+		-- VEHICLE_STEP_MAX with the midpoint ground at one end is a wall; a grade above VEHICLE_GRADE_MAX is never driven.
+		local s_Kind, s_Where, s_CentreHit, s_Rays = nil, nil, false, 0
+		for l_Index = 1, #s_Chain - 1 do
+			local s_P, s_Q = s_Chain[l_Index], s_Chain[l_Index + 1]
+			local s_Dy = math.abs(s_P.y - s_Q.y)
+			local s_Flat = math.max(0.5, math.sqrt((s_P.x - s_Q.x) ^ 2 + (s_P.z - s_Q.z) ^ 2))
+			if s_Dy / s_Flat > VEHICLE_GRADE_MAX then
+				s_Kind, s_Where = 'step (grade)', Vec3((s_P.x + s_Q.x) / 2, math.max(s_P.y, s_Q.y), (s_P.z + s_Q.z) / 2)
+			elseif s_Dy > VEHICLE_STEP_MAX then
+				s_Rays = s_Rays + 1
+				local s_Ok, s_Hits = pcall(function()
+					return RaycastManager:CollisionRaycast(Vec3((s_P.x + s_Q.x) / 2, math.max(s_P.y, s_Q.y) + 8.0, (s_P.z + s_Q.z) / 2),
+						Vec3((s_P.x + s_Q.x) / 2, math.min(s_P.y, s_Q.y) - 12.0, (s_P.z + s_Q.z) / 2), 1, 0, s_Flags)
+				end)
+				if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then
+					local s_Linear = (s_P.y + s_Q.y) / 2
+					if math.abs(s_Hits[1].position.y - s_Linear) > WALK_MID_SHARE * s_Dy / 2 then
+						s_Kind, s_Where = 'step (wall top)', s_Hits[1].position
+					end
+				end
+			end
+			if s_Kind ~= nil then break end
+		end
+		if s_Kind == nil then
+			s_Kind, s_Where, s_CentreHit, s_Rays = _EdgeHit(s_Chain, VEHICLE_HALF_WIDTH, s_Flags)
+			s_CentreHit = s_CentreHit
+		else
+			s_CentreHit = true -- a step is no narrow link: never restored
+		end
+		s_Check.Segments = s_Check.Segments + s_Rays
+		s_Budget = s_Budget - math.max(1, s_Rays)
 		if s_Kind ~= nil and s_Check.Report ~= nil then
 			local s_Mx, s_Mz = (s_A.X + s_B.X) / 2, (s_A.Z + s_B.Z) / 2
 			if _InBoxes(s_Check.Report, s_Mx, s_Mz) then
