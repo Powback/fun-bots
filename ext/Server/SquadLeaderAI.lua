@@ -455,9 +455,12 @@ function SquadLeaderAI:_ContactReport(p_State, p_Contact, p_EndAlive, p_Now, p_O
 		local s_Ok, s_Alive = pcall(function() return l_Player.soldier ~= nil end)
 		if s_Ok and not s_Alive then s_Dead = s_Dead + 1 end
 	end
-	m_Logger:Write(string.format('CONTACT REPORT team %d squad %d: outcome %s, %d s, members %d -> %d (lost %d), enemies seen %d, dead now %d, first in cover %s, bursts %d, flank %s',
+	-- how close the flank lead got to its flank point (attempt 41: 27 of 32 flanks never left the 'flank' stage)
+	local s_Flank = p_Contact.Flank or {}
+	local s_FlankLeft = s_Flank.Best and string.format(', flank point closest %.0f m (replans %d)', s_Flank.Best, s_Flank.Replans or 0) or ''
+	m_Logger:Write(string.format('CONTACT REPORT team %d squad %d: outcome %s, %d s, members %d -> %d (lost %d), enemies seen %d, dead now %d, first in cover %s, bursts %d, flank %s%s',
 		p_State.Team, p_State.Squad, p_Outcome, math.floor(p_Now - p_Contact.Since), s_R.Start, p_EndAlive, math.max(0, s_R.Start - p_EndAlive),
-		s_Seen, s_Dead, s_R.CoverFirst and string.format('%.1f s', s_R.CoverFirst) or '-', s_R.Bursts, s_R.FlankReached))
+		s_Seen, s_Dead, s_R.CoverFirst and string.format('%.1f s', s_R.CoverFirst) or '-', s_R.Bursts, s_R.FlankReached, s_FlankLeft))
 end
 
 function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
@@ -597,6 +600,8 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 			s_Flank.Enemy = s_Enemy:Clone()
 			s_Flank.At = p_Now
 			s_Flank.Stage = 'flank'
+			s_Flank.Replans = (s_Flank.Replans or 0) + 1
+			s_Flank.Best = nil
 			if s_Contact.Report ~= nil and s_Contact.Report.FlankReached == 'none' then s_Contact.Report.FlankReached = 'flank' end
 			_Unfollow(p_State, s_Lead)
 			if s_Flank.Point == nil or not _Walk(s_Lead, 'flank', s_Flank.Point) then
