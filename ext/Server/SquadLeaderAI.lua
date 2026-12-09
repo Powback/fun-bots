@@ -39,6 +39,8 @@ local REVIVE_WAIT = 4.0        -- seconds a bot lies down before a medic goes (R
 local AMMO_LOW_MAGS = 1        -- spare magazines below which a rifleman resupplies the mate
 local REPLAN_MEMBERS = 15.0    -- seconds between re-placing members at the objective
 local STUCK_SECONDS = 8.0      -- a leader without a metre of progress for this long gives its connection up
+local FROZEN_SECONDS = 45.0    -- a member with a route pending that has not moved 1.5 m for this long is respawned
+local FROZEN_MOVE = 1.5
 local CONTACT_MEMORY = 12.0    -- seconds a contact lives on after the last sighting
 local CONTACT_RANGE = 90.0     -- metres: an enemy seen farther away is reported, not fought as a squad
 local COVER_SEARCH = 16.0      -- metres around a bot searched for a cover point
@@ -1006,7 +1008,10 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 					local s_Rays = RaycastManager:CollisionRaycast(s_From, s_To, 1, 0,
 						RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll | RayCastFlags.CheckDetailMesh)
 					if s_Rays ~= nil and #s_Rays > 0 and s_Rays[1].position ~= nil then
-						s_Hit = string.format('hit %.0f m out at (%.0f,%.0f,%.0f)', s_Rays[1].position:Distance(s_From), s_Rays[1].position.x, s_Rays[1].position.y, s_Rays[1].position.z)
+						local s_KindOk, s_Kind = pcall(function() return s_Rays[1].rigidBody and s_Rays[1].rigidBody.typeInfo.name or 'terrain' end)
+						local s_NormalY = s_Rays[1].normal and s_Rays[1].normal.y or 0
+						s_Hit = string.format('hit %.0f m out at (%.0f,%.0f,%.0f) %s ny %.2f', s_Rays[1].position:Distance(s_From), s_Rays[1].position.x, s_Rays[1].position.y, s_Rays[1].position.z,
+							s_KindOk and tostring(s_Kind) or '?', s_NormalY)
 					end
 					-- the inputs the driver actually applies this tick (nil levels = the input is disabled on the player)
 					local s_Input = p_Leader.m_Player.input
@@ -1216,6 +1221,31 @@ function SquadLeaderAI:_Rally(p_State, p_Leader, p_Alive, p_Now)
 	Events:Dispatch('RMCommander:PlaceRally', p_Leader.m_Player.id)
 end
 
+---A bot that holds a route and does not move: a member stood at one spot through gather, mount and move for ten
+---minutes (XP1_001, attempt 16: alive, state Moving, way-points re-issued every 8 s, never a metre), took the lead
+---when the leader died and held the squad there. The stuck detector only watches the leader's progress to its next
+---point; this watches every member. No metre and a half in FROZEN_SECONDS with a point pending: respawn it.
+function SquadLeaderAI:_Frozen(p_State, p_Alive, p_Now)
+	for _, l_Bot in ipairs(p_Alive) do
+		local s_Next = l_Bot._FollowWayPoints and l_Bot._FollowWayPoints[1]
+		local s_Pos = _Pos(l_Bot)
+		local s_Pending = s_Next ~= nil and s_Next.Position ~= nil and not _InVehicle(l_Bot) and _Flat(s_Pos, s_Next.Position) > 3.0
+		local s_Anchor = l_Bot._FrozenAnchor
+		if not s_Pending then
+			l_Bot._FrozenAnchor = nil
+		elseif s_Anchor == nil or _Flat(s_Anchor.Pos, s_Pos) > FROZEN_MOVE then
+			l_Bot._FrozenAnchor = { Pos = Vec3(s_Pos.x, s_Pos.y, s_Pos.z), At = p_Now }
+		elseif p_Now - s_Anchor.At > FROZEN_SECONDS then
+			local s_Text = string.format('%s frozen at (%.0f,%.0f,%.0f) for %.0f s with %d way-points, the next %.0f m away: respawning',
+				l_Bot.m_Player.name, s_Pos.x, s_Pos.y, s_Pos.z, p_Now - s_Anchor.At, #l_Bot._FollowWayPoints, _Flat(s_Pos, s_Next.Position))
+			m_Logger:Write(string.format('squad %d/%d: %s', p_State.Team, p_State.Squad, s_Text))
+			Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'frozen', s_Text, s_Pos.x, s_Pos.y, s_Pos.z)
+			l_Bot._FrozenAnchor = nil
+			pcall(function() l_Bot:Kill('frozen') end)
+		end
+	end
+end
+
 function SquadLeaderAI:_Update(p_State, p_Now)
 	local s_Objective = p_State.Objective
 	local s_All, s_Alive = _Members(p_State.Team, p_State.Squad)
@@ -1239,6 +1269,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	-- the leader never does care tasks itself unless it is the only one; care runs beside the phase
 	self:_Care(p_State, s_Leader, s_All, s_Alive, p_Now)
 	s_Care = p_State.Care
+	self:_Frozen(p_State, s_Alive, p_Now)
 
 	-- riding: the vehicle phases own the squad (no contact drill from a seat)
 	if p_State.Ride ~= nil or p_State.Phase == 'gather' or p_State.Phase == 'move' or p_State.Armour ~= nil then

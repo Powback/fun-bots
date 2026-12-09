@@ -486,7 +486,9 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 				local s_To = Vec3(s_Here.x + s_Forward.x * 9.0, s_Here.y + 0.5, s_Here.z + s_Forward.z * 9.0)
 				return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
 			end)
-			p_Bot._RemoteNoseBlocked = s_Ok and s_Hits ~= nil and #s_Hits > 0
+			-- a face the vehicle can drive on (|normal.y| >= 0.6: the overpass ramp at the US main read as a wall
+			-- 2 m up and sent a Humvee backing off it for a whole round) is no obstacle
+			p_Bot._RemoteNoseBlocked = s_Ok and s_Hits ~= nil and #s_Hits > 0 and not (s_Hits[1].normal ~= nil and math.abs(s_Hits[1].normal.y) >= 0.6)
 		end
 		if p_Bot._RemoteNoseBlocked then
 			p_Bot._RemoteReverseUntil = s_Now + REMOTE_DRIVE_REVERSE_MAX

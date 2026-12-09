@@ -795,6 +795,24 @@ function NavZones:VehicleCheckStep()
 			table.sort(s_KindList); table.sort(s_HeightList)
 			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces, %d narrow ones restored as the only link between parts (%d ray segments, %.1f s); by body: %s; hit height above the ray start: %s',
 				s_Check.Blocked, #s_Check.Edges, s_Check.Restored or 0, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since, table.concat(s_KindList, ', '), table.concat(s_HeightList, ', ')))
+			-- the removed edges by midpoint (x,z), 80 per line: the only record of the mesh the bots route on
+			-- (rendered over the minimap by tools/vehicle-mesh-render.py; the offline bake has 2830 edges more)
+			local s_Mid, s_Seen = {}, {}
+			for l_Index = 1, #s_Points do
+				for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Index] or {}) do
+					local s_Key = l_Index < l_Edge.To and (l_Index .. '-' .. l_Edge.To) or (l_Edge.To .. '-' .. l_Index)
+					if l_Edge.Removed and not s_Seen[s_Key] then
+						s_Seen[s_Key] = true
+						local s_P, s_Q = s_Points[l_Index], s_Points[l_Edge.To]
+						s_Mid[#s_Mid + 1] = string.format('%.0f,%.0f', (s_P.X + s_Q.X) / 2, (s_P.Z + s_Q.Z) / 2)
+						if #s_Mid >= 80 then
+							m_CheckLogger:Write('vehicle edges removed: ' .. table.concat(s_Mid, ' '))
+							s_Mid = {}
+						end
+					end
+				end
+			end
+			if #s_Mid > 0 then m_CheckLogger:Write('vehicle edges removed: ' .. table.concat(s_Mid, ' ')) end
 			return true
 		end
 		local s_A, s_B = s_Points[s_Item.A], s_Points[s_Item.B]
