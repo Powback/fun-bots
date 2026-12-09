@@ -733,7 +733,8 @@ local VEHICLE_GRADE_MAX = 0.6  -- rise over run above this is never driven (the 
 local VEHICLE_NARROW_HALF_WIDTH = 1.2 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide; 1.6 cut the spawn bays the vehicles stand in)
 -- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
 -- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
-local VEHICLE_CHECK_REPORT = { XP1_001 = { { 180, 320, 310, 460 }, { 20, 230, 100, 345 } } } -- the US park; the overpass foot where every US ride stalled
+local VEHICLE_CHECK_REPORT = { XP1_001 = { { 180, 320, 310, 460 }, { 20, 230, 100, 345 }, { 225, -260, 290, -180 } } } -- the US park; the overpass foot where every US ride stalled; the RU park
+local VEHICLE_RAY_HEIGHTS = { 0.5, 1.5 } -- every ray at kerb height and at body height: the overpass foot on XP1_001 has something ~1.5 m up that every ride met and no 0.5 m ray saw
 
 ---The ground under a vehicle point: the LOWEST surface within +8/-12 m of it (a point standing on a HESCO
 ---row or a kerb must not be lifted onto it: attempt 21 lifted 975 of them and the RU park kept 9 points),
@@ -893,13 +894,15 @@ local function _EdgeHit(p_Chain, p_HalfWidth, p_Flags)
 		local s_Len = math.max(0.01, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
 		local s_Nx, s_Nz = -s_Dz / s_Len * p_HalfWidth, s_Dx / s_Len * p_HalfWidth
 		for l_Side = -1, 1 do
-			local s_From = Vec3(s_A.x + s_Nx * l_Side, s_A.y + VEHICLE_RAY_HEIGHT, s_A.z + s_Nz * l_Side)
-			local s_To = Vec3(s_B.x + s_Nx * l_Side, s_B.y + VEHICLE_RAY_HEIGHT, s_B.z + s_Nz * l_Side)
-			s_Rays = s_Rays + 1
-			local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, p_Flags) end)
-			if s_Ok then
-				local s_Kind, s_Where = _StaticWallHit(s_Hits)
-				if s_Kind ~= nil then return s_Kind, s_Where, l_Side == 0, s_Rays end
+			for _, l_Height in ipairs(VEHICLE_RAY_HEIGHTS) do
+				local s_From = Vec3(s_A.x + s_Nx * l_Side, s_A.y + l_Height, s_A.z + s_Nz * l_Side)
+				local s_To = Vec3(s_B.x + s_Nx * l_Side, s_B.y + l_Height, s_B.z + s_Nz * l_Side)
+				s_Rays = s_Rays + 1
+				local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, p_Flags) end)
+				if s_Ok then
+					local s_Kind, s_Where = _StaticWallHit(s_Hits)
+					if s_Kind ~= nil then return s_Kind, s_Where, l_Side == 0, s_Rays end
+				end
 			end
 		end
 	end
