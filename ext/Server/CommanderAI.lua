@@ -228,6 +228,8 @@ function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 end
 
 function CommanderAI:_Assign(p_Team, p_Squad, p_Kind, p_X, p_Y, p_Z, p_Ref, p_Now, p_Armour)
+	-- a squad with a human squad leader takes that human's orders (SL markers), not the AI's
+	if g_SquadLeaderAI ~= nil and g_SquadLeaderAI.IsHumanLed ~= nil and g_SquadLeaderAI:IsHumanLed(p_Team, p_Squad) then return end
 	local s_Key = p_Team .. ':' .. p_Squad
 	local s_Old = self.m_Plan[s_Key]
 	if s_Old ~= nil and s_Old.kind == p_Kind and math.abs(s_Old.x - p_X) < 3 and math.abs(s_Old.z - p_Z) < 3

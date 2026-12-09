@@ -92,6 +92,8 @@ function SquadLeaderAI:__init()
 	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Squads = {} end)
 	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
 	Events:Subscribe('RMCommander:VehicleSquadResult', self, self.OnVehicleSquadResult)
+	-- a human squad leader's marker (RealityMod's SL markers and TacRose): the squad's bots carry it out
+	Events:Subscribe('RMCommander:SLOrder', self, self.OnSLOrder)
 end
 
 ---Ids cross mod boundaries as floats (3.0): the key is always made of integers.
@@ -110,6 +112,72 @@ local function _State(self, p_Team, p_Squad)
 		self.m_Squads[s_Key] = s_State
 	end
 	return s_State
+end
+
+-- ─── human squad leaders ────────────────────────────────────────────────────
+--
+-- A squad whose engine squad leader is a human is led by that human (the squad-tactics research, step 3): the
+-- commander AI leaves it alone, no bot is ever promoted over the human, and the bots carry out the human's SL
+-- marker (RealityMod's MarkerType): Attack = assault there firing on the move, Move/Observe/Defend = go there and
+-- hold, spread around the marker. No marker: the bots follow the human. In contact the drill runs as for a bot
+-- squad, with the bot nearest the human leading the base of fire.
+local SL_KINDS = { [1] = 'attack', [2] = 'observe', [3] = 'move', [4] = 'defend' }
+local SL_ARRIVE = 4.0     -- metres from its spot: arrived, holds
+local SL_SPREAD = 5.0     -- metres between the bots around the marker
+local SL_REISSUE = 15.0   -- seconds before a walk that went nowhere (a contact, a reroute) is issued again
+
+---The squad's human squad leader, or nil.
+local function _HumanLeader(p_Team, p_Squad)
+	for _, l_Player in pairs(PlayerManager:GetPlayers()) do
+		if l_Player.teamId == p_Team and l_Player.squadId == p_Squad and l_Player.isSquadLeader
+			and not m_Utilities:isBot(l_Player) then
+			return l_Player
+		end
+	end
+	return nil
+end
+
+---Is a squad led by a human squad leader? (CommanderAI leaves such squads alone.)
+function SquadLeaderAI:IsHumanLed(p_Team, p_Squad)
+	local s_Team = math.tointeger(tonumber(p_Team) or 0) or 0
+	local s_Squad = math.tointeger(tonumber(p_Squad) or 0) or 0
+	return s_Squad ~= 0 and _HumanLeader(s_Team, s_Squad) ~= nil
+end
+
+---The ground under a map position (markers carry x and z only).
+local function _Ground(p_X, p_Z, p_Near)
+	local s_Ok, s_Hits = pcall(function()
+		return RaycastManager:CollisionRaycast(Vec3(p_X, 500.0, p_Z), Vec3(p_X, -50.0, p_Z), 1, 0,
+			RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
+	end)
+	if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then return s_Hits[1].position.y end
+	return p_Near or 0.0
+end
+
+---RealityMod: a squad leader set (marker type 1-6) or deleted (0) the squad's marker. RealityMod sends a marker
+---twice; the same marker again changes nothing.
+function SquadLeaderAI:OnSLOrder(p_Team, p_Squad, p_MarkerType, p_X, p_Z, p_PlayerId)
+	local s_Team = math.tointeger(tonumber(p_Team) or 0) or 0
+	local s_Squad = math.tointeger(tonumber(p_Squad) or 0) or 0
+	local s_Kind = SL_KINDS[math.tointeger(tonumber(p_MarkerType) or 0) or 0]
+	local s_State = _State(self, s_Team, s_Squad)
+	local s_Old = s_State.SLOrder
+	if s_Kind == nil then
+		if s_Old ~= nil then
+			s_State.SLOrder = nil
+			s_State.SLSeq = (s_State.SLSeq or 0) + 1
+			m_Logger:Write(string.format('squad %d/%d: SL marker removed, bots follow the squad leader', s_Team, s_Squad))
+		end
+		return
+	end
+	local s_X, s_Z = tonumber(p_X) or 0, tonumber(p_Z) or 0
+	if s_Old ~= nil and s_Old.Kind == s_Kind and math.abs(s_Old.Pos.x - s_X) < 1.0 and math.abs(s_Old.Pos.z - s_Z) < 1.0 then return end
+	local s_Human = _HumanLeader(s_Team, s_Squad)
+	local s_Near = s_Human and s_Human.soldier and s_Human.soldier.worldTransform.trans.y or nil
+	s_State.SLSeq = (s_State.SLSeq or 0) + 1
+	s_State.SLOrder = { Kind = s_Kind, Pos = Vec3(s_X, _Ground(s_X, s_Z, s_Near), s_Z), Seq = s_State.SLSeq }
+	m_Logger:Write(string.format('squad %d/%d: SL order %s at (%.0f, %.0f)', s_Team, s_Squad, s_Kind, s_X, s_Z))
+	Events:Dispatch('RMCommander:SquadReport', s_Team, s_Squad, 'sl-order', s_Kind .. ', moving', s_X, s_State.SLOrder.Pos.y, s_Z)
 end
 
 ---The commander's objective for a squad: { kind = attack|defend|move|hold|fob|regroup, x, y, z, ref, orderId }
@@ -1236,7 +1304,7 @@ function SquadLeaderAI:_Leader(p_State, p_Alive)
 	for _, l_Bot in ipairs(p_Alive) do
 		if l_Bot.m_Player.isSquadLeader then s_Leader = l_Bot break end
 	end
-	if s_Leader == nil and #p_Alive > 0 then
+	if s_Leader == nil and #p_Alive > 0 and _HumanLeader(p_State.Team, p_State.Squad) == nil then
 		s_Leader = p_Alive[1]
 		pcall(function() s_Leader.m_Player:SetSquadLeader(true, false) end)
 	end
@@ -1540,9 +1608,87 @@ function SquadLeaderAI:_AntiTank(p_State, p_Leader, p_Alive, p_Now)
 	end
 end
 
+---A squad led by a human: contact drill, else the human's SL marker, else follow the human.
+function SquadLeaderAI:_HumanLed(p_State, p_Human, p_All, p_Alive, p_Now)
+	if not p_State.HumanLed then
+		p_State.HumanLed = true
+		self:_ReleaseRide(p_State)
+		p_State.Objective = nil
+		p_State.Phase = 'human'
+		p_State.Placed = {}
+		p_State.SLIssued = {}
+		m_Logger:Write(string.format('squad %d/%d: led by %s (human), its bots take the SL markers', p_State.Team, p_State.Squad, p_Human.name))
+	end
+	local s_HumanPos = p_Human.soldier and p_Human.soldier.worldTransform.trans or nil
+	-- the bot nearest the human leads the base of fire in a contact
+	local s_BotLead, s_Best = nil, math.huge
+	for _, l_Bot in ipairs(p_Alive) do
+		local s_D = s_HumanPos and _Flat(_Pos(l_Bot), s_HumanPos) or 0
+		if s_D < s_Best then s_BotLead, s_Best = l_Bot, s_D end
+	end
+	if s_BotLead == nil then return end
+	self:_Frozen(p_State, p_Alive, p_Now, s_BotLead)
+	if self:_Contact(p_State, s_BotLead, p_Alive, p_Now) then
+		p_State.SLIssued = {} -- after the contact every bot gets its order again
+		return
+	end
+	local s_Order = p_State.SLOrder
+	p_State.SLIssued = p_State.SLIssued or {}
+	if s_Order == nil then
+		-- no marker: on the squad leader
+		for _, l_Bot in ipairs(p_Alive) do
+			if p_Human.soldier ~= nil then
+				_Follow(self, p_State, l_Bot, { m_Player = p_Human })
+			elseif p_State.SLIssued[l_Bot.m_Player.id] ~= 'wait' then
+				-- the squad leader is down: hold where they are until they are back
+				_Unfollow(p_State, l_Bot)
+				_Hold(l_Bot, 'sl-wait')
+				p_State.SLIssued[l_Bot.m_Player.id] = 'wait'
+			end
+		end
+		return
+	end
+	local s_Tag = s_Order.Kind == 'attack' and 'assault' or 'moveup'
+	local s_N = #p_Alive
+	for l_Index, l_Bot in ipairs(p_Alive) do
+		local s_Id = l_Bot.m_Player.id
+		-- a spot on a ring around the marker, so the squad spreads out instead of stacking on one point
+		local s_Angle = (l_Index - 1) / math.max(1, s_N) * 2.0 * math.pi
+		local s_Radius = s_N > 1 and SL_SPREAD or 0.0
+		local s_Spot = Vec3(s_Order.Pos.x + math.cos(s_Angle) * s_Radius, s_Order.Pos.y, s_Order.Pos.z + math.sin(s_Angle) * s_Radius)
+		local s_Mark = p_State.SLIssued[s_Id]
+		if type(s_Mark) ~= 'table' or s_Mark.Seq ~= s_Order.Seq then s_Mark = nil end
+		if _Flat(_Pos(l_Bot), s_Spot) <= SL_ARRIVE then
+			if s_Mark == nil or not s_Mark.Held then
+				_Unfollow(p_State, l_Bot)
+				_Hold(l_Bot, 'sl-' .. s_Order.Kind)
+				p_State.SLIssued[s_Id] = { Seq = s_Order.Seq, Held = true, At = p_Now }
+			end
+		elseif s_Mark == nil or s_Mark.Held or (p_Now - s_Mark.At > SL_REISSUE and #(l_Bot._FollowWayPoints or {}) == 0) then
+			_Unfollow(p_State, l_Bot)
+			-- a spot off the mesh: the marker itself
+			if _Walk(l_Bot, s_Tag, s_Spot) or _Walk(l_Bot, s_Tag, s_Order.Pos) then
+				p_State.SLIssued[s_Id] = { Seq = s_Order.Seq, At = p_Now }
+			end
+		end
+	end
+end
+
 function SquadLeaderAI:_Update(p_State, p_Now)
 	local s_Objective = p_State.Objective
 	local s_All, s_Alive = _Members(p_State.Team, p_State.Squad)
+	local s_Human = _HumanLeader(p_State.Team, p_State.Squad)
+	if s_Human ~= nil then
+		if #s_Alive > 0 then self:_HumanLed(p_State, s_Human, s_All, s_Alive, p_Now) end
+		return
+	elseif p_State.HumanLed then
+		-- the human left the squad or gave up the lead: the bots wait for the commander AI's next objective
+		p_State.HumanLed = nil
+		p_State.SLOrder = nil
+		p_State.Phase = 'idle'
+		for _, l_Bot in ipairs(s_Alive) do _Unfollow(p_State, l_Bot) end
+		m_Logger:Write(string.format('squad %d/%d: no human squad leader any more', p_State.Team, p_State.Squad))
+	end
 	if #s_Alive == 0 then
 		if p_State.Contact ~= nil then
 			self:_ContactReport(p_State, p_State.Contact, 0, p_Now, 'wiped')
@@ -1739,6 +1885,11 @@ function SquadLeaderAI:OnEngineUpdate(p_DeltaTime)
 	local s_Now = m_Utilities:GetTime()
 	if s_Now < self.m_Next then return end
 	self.m_Next = s_Now + TICK
+	for _, l_Player in pairs(PlayerManager:GetPlayers()) do
+		if l_Player.isSquadLeader and l_Player.squadId ~= 0 and not m_Utilities:isBot(l_Player) then
+			_State(self, l_Player.teamId, l_Player.squadId)
+		end
+	end
 	for _, l_State in pairs(self.m_Squads) do
 		local s_Ok, s_Error = pcall(self._Update, self, l_State, s_Now)
 		if not s_Ok then m_Logger:Error('squad ' .. l_State.Team .. '/' .. l_State.Squad .. ': ' .. tostring(s_Error)) end
