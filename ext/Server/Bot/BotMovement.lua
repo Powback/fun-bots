@@ -1577,7 +1577,23 @@ end
 ---got there. Else defenders by chance on the way to it, unless the enemy is close; at the MCOM they fight where they
 ---are (the one far from their spawn had hardly a defender: they stopped at each attacker on the way).
 ---@return boolean
+-- remote commands of a squad's manoeuvre element (SquadLeaderAI's contact drill): the bot keeps moving along its
+-- route and fires on the move instead of stopping to fight. Attempt 43: 27 of 37 flanks never left the 'flank'
+-- stage, the leads got no closer than 49-88 m to their flank points: they stood and fought wherever they saw
+-- an enemy, so the base of fire's suppression covered nobody's movement.
+local MANOEUVRE_COMMANDS = { ['sl:flank'] = true, ['sl:assault'] = true, ['sl:moveup'] = true }
+local MANOEUVRE_CLOSE = 8.0 -- metres: closer than this the bot stops and fights
+
 function Bot:ShouldPushWhileShooting()
+	local s_Walk = self._RemoteWalk
+	if s_Walk ~= nil and MANOEUVRE_COMMANDS[s_Walk.CommandId] and self.m_Player.soldier ~= nil and not self.m_KnifeMode
+		and #(self._FollowWayPoints or {}) > 0 then
+		local s_Weapon = self.m_ActiveWeapon
+		if s_Weapon ~= nil and s_Weapon.type ~= WeaponTypes.Sniper and s_Weapon.type ~= WeaponTypes.MissileAir
+			and s_Weapon.type ~= WeaponTypes.MissileLand and s_Weapon.type ~= WeaponTypes.Rocket then
+			return (self._DistanceToPlayer or 0) > MANOEUVRE_CLOSE
+		end
+	end
 	if not Globals.IsRush or self.m_KnifeMode or self.m_Player.soldier == nil
 		or self._Objective:lower():sub(1, 4) ~= 'mcom' then
 		return false
