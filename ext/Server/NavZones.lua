@@ -737,6 +737,8 @@ local VERIFY_REPORT_LINES = 40
 -- the bake's cover directions as unit vectors (bit b)
 -- the bake's cover reaches (rm14+): a face counts within COVER_HIT, LOW needs the line clear at 1.7 m to COVER_CLEAR
 local COVER_HIT, COVER_CLEAR, COVER_SAMPLE = 1.5, 1.85, 8
+-- the bake (rm15+) marks a face only within 1.3 m, a margin inside COVER_HIT: missed cover counts only that close
+local COVER_MISS = 1.3
 local COVER_DIRS = { { 1, 0 }, { 0.7071, 0.7071 }, { 0, 1 }, { -0.7071, 0.7071 }, { -1, 0 }, { -0.7071, -0.7071 }, { 0, -1 }, { 0.7071, -0.7071 } }
 
 -- Ground truth for a base: after the edge check, every 2 m cell of these boxes is probed for the ground and
@@ -1085,7 +1087,24 @@ function NavZones:_VerifyStep()
 					if math.abs(s_Dy) > VERIFY_HEIGHT_TOLERANCE then
 						s_V.Off[s_Stage] = s_V.Off[s_Stage] + 1
 						local s_W = s_V.Worst[s_Stage]
-						if #s_W < VERIFY_REPORT_LINES then s_W[#s_W + 1] = string.format('(%.0f,%.0f,%.0f)%+.1f', s_P.X, s_P.Y, s_P.Z, s_Dy) end
+						if #s_W < VERIFY_REPORT_LINES then
+							-- what is (not) under it: the down hit's body kind, the same ray from 1.5 and 3 m above, the time
+							-- (a destroyed house's floor is gone late in a round; an intact level is what the bake describes)
+							local function down(p_From)
+								local s_Ok2, s_H = pcall(function()
+									return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + p_From, s_P.Z), Vec3(s_P.X, s_P.Y - 10.0, s_P.Z), 1, 0, s_Flags)
+								end)
+								if not (s_Ok2 and s_H ~= nil and #s_H > 0 and s_H[1].position ~= nil) then return 'none' end
+								local s_NOk, s_Name = pcall(function() return s_H[1].rigidBody and s_H[1].rigidBody.typeInfo.name or 'Terrain' end)
+								s_Name = s_NOk and tostring(s_Name) or '?'
+								local s_Kind = (s_Name:find('Terrain') and 'T') or (s_Name:find('Static') and 'S') or (s_Name:find('Group') and 'G')
+									or (s_Name:find('Breakable') and 'B') or (s_Name:find('Dynamic') and 'D') or '?'
+								return string.format('%s%+.1f', s_Kind, s_H[1].position.y - s_P.Y)
+							end
+							s_Budget = s_Budget - 3
+							s_W[#s_W + 1] = string.format('(%.0f,%.0f,%.0f)%+.1f[f%d %s %s %s t%.0f]', s_P.X, s_P.Y, s_P.Z, s_Dy, s_P.Flags or 0,
+								down(0.5), down(1.5), down(3.0), SharedUtils:GetTime())
+						end
 					end
 				end
 			end
@@ -1142,7 +1161,7 @@ function NavZones:_VerifyStep()
 						end
 					elseif s_Sampled then
 						s_V.CoverSampled = s_V.CoverSampled + 1
-						local s_Hit = face(1.4, COVER_HIT)
+						local s_Hit = face(1.4, COVER_MISS)
 						if s_Hit ~= nil then
 							s_V.CoverMissed = s_V.CoverMissed + 1
 							s_V.MissedKinds = s_V.MissedKinds or {}

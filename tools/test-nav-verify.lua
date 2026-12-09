@@ -53,7 +53,7 @@ for a = 1, 6 do for _, e in ipairs(mesh.Neighbours[a]) do assert(not e.Removed, 
 local function line(p) for _, l in ipairs(logged) do if l:find(p) then return l end end end
 assert(line('nav verify walk heights: 1 of 8 points'), tostring(line('nav verify walk')))
 assert(line('nav verify cover directions: 1 agree, 1 disagree'), tostring(line('nav verify cover')))
-assert(line('nav verify cover missed: 3 of 8 sampled.*b0.*b1.*b7'), tostring(line('nav verify cover missed')))
+assert(line('nav verify cover missed: 1 of 8 sampled.*b0:S1.0'), tostring(line('nav verify cover missed')))
 assert(line('nav verify vehicle heights: 2 of 6 points'), tostring(line('nav verify vehicle heights')))
 assert(line('nav verify vehicle edges: 1 of 3 meet a static face'), tostring(line('nav verify vehicle edges')))
 assert(line('nav verify blocked edges: 5,0,Sc'), tostring(line('nav verify blocked edges')))
