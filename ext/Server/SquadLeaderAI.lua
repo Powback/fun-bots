@@ -765,7 +765,22 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			for _, l_Bot in ipairs(p_Alive) do _Unfollow(p_State, l_Bot); _Hold(l_Bot, 'hold') end
 			if p_Now - (s_Armour.WaitedAt or 0) > 30.0 then
 				s_Armour.WaitedAt = p_Now
-				m_Logger:Write(string.format('squad %d/%d: armour crew waiting for a %s', p_State.Team, p_State.Squad, s_Armour.Name))
+				-- what is there instead: every multi-seat vehicle within 400 m, by RM name and fun-bots name
+				local s_Seen = {}
+				local s_It = EntityManager:GetIterator('ServerVehicleEntity')
+				local s_E = s_It:Next()
+				while s_E ~= nil and #s_Seen < 12 do
+					pcall(function()
+						local s_C = ControllableEntity(s_E)
+						if s_C.entryCount >= 2 and s_C.transform.trans:Distance(s_LeaderPos) < 400.0 then
+							s_Seen[#s_Seen + 1] = string.format('%s/%s %dm seat0 %s claim %s', tostring(_RmName(s_C)), tostring(m_Vehicles:GetVehicleNameOfEntity(s_C)),
+								math.floor(s_C.transform.trans:Distance(s_LeaderPos)), tostring(s_C:GetPlayerInEntry(0) ~= nil),
+								tostring(m_VehicleClaims[s_C.instanceId] and m_VehicleClaims[s_C.instanceId].Key))
+						end
+					end)
+					s_E = s_It:Next()
+				end
+				m_Logger:Write(string.format('squad %d/%d: armour crew waiting for a %s; near: %s', p_State.Team, p_State.Squad, s_Armour.Name, table.concat(s_Seen, '; ')))
 				Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'wait', 'waiting for ' .. s_Armour.Name, s_LeaderPos.x, s_LeaderPos.y, s_LeaderPos.z)
 			end
 			return true
