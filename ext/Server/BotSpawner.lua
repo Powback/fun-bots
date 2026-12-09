@@ -1619,7 +1619,9 @@ function BotSpawner:_SpawnSingleWayBot(p_Player, p_UseRandomWay, p_ActiveWayInde
 
 	-- only new bot, if no respawn
 	if not s_IsRespawn or not p_ExistingBot then
-		s_Name = m_BotCreator:GetNextBotName(self:_GetSpawnBotKit(s_TeamId, s_SquadId), s_TeamId)
+		-- the squad goes to the kit hook as the squad, not as the wanted kit: passed in the kit's place, squads 6-9
+		-- (opened once 100 bots fill squads to 7) were kit numbers with no names and every spawn there failed
+		s_Name = m_BotCreator:GetNextBotName(self:_GetSpawnBotKit(s_TeamId, nil, nil, nil, s_SquadId), s_TeamId)
 	end
 
 	local s_InverseDirection = nil
@@ -2523,11 +2525,11 @@ end
 ---@param p_ExcludeBot? Bot the spawning bot, doesn't count for the limits
 ---@param p_FallbackKit? BotKits|integer kit to keep, if the wanted one is over the limit
 ---@return BotKits|integer
-function BotSpawner:_GetSpawnBotKit(p_TeamId, p_Kit, p_ExcludeBot, p_FallbackKit)
+function BotSpawner:_GetSpawnBotKit(p_TeamId, p_Kit, p_ExcludeBot, p_FallbackKit, p_SquadId)
 	-- Plugin hook: Allow plugins to override kit selection.
 	-- Hook receives (teamId, squadId|nil, wantedKit|nil, bot|nil) and returns a BotKits value, or nil
-	-- to use the default behaviour. squadId is nil for a bot that has not been created yet.
-	local s_SquadId = nil
+	-- to use the default behaviour. squadId: the bot's, else p_SquadId (a bot about to be created in that squad).
+	local s_SquadId = p_SquadId
 	if p_ExcludeBot ~= nil and p_ExcludeBot.m_Player ~= nil then
 		s_SquadId = p_ExcludeBot.m_Player.squadId
 	end
