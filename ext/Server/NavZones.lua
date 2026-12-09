@@ -730,7 +730,7 @@ local VEHICLE_WALL_SCAN_PER_CALL = 100
 
 local VEHICLE_STEP_MAX = 1.5   -- a height step between an edge's ends above this gets the low horizontal ray (a wall top; the US spawn bay sits 2 m under its exit and is driven)
 local VEHICLE_GRADE_MAX = 0.6  -- rise over run above this is never driven (the bake's VEHICLE_GRADE)
-local VEHICLE_NARROW_HALF_WIDTH = 1.2 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide; 1.6 cut the spawn bays the vehicles stand in)
+local VEHICLE_NARROW_HALF_WIDTH = 1.0 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide and brushes through; 1.6 cut the spawn bays, 1.2 the RU park's container chicane)
 -- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
 -- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
 local VEHICLE_CHECK_REPORT = { XP1_001 = { { 180, 320, 310, 460 }, { 20, 230, 100, 345 }, { 225, -260, 290, -180 } } } -- the US park; the overpass foot where every US ride stalled; the RU park
@@ -920,7 +920,7 @@ local function _BendThrough(p_Chain, p_HalfWidth, p_Flags)
 	local s_Dx, s_Dz = s_B.x - s_A.x, s_B.z - s_A.z
 	local s_Len = math.max(0.01, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
 	local s_Nx, s_Nz = -s_Dz / s_Len, s_Dx / s_Len
-	for _, l_Offset in ipairs({ 1.0, -1.0, 2.0, -2.0, 3.0, -3.0 }) do
+	for _, l_Offset in ipairs({ 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0, 2.5, -2.5, 3.0, -3.0, 4.0, -4.0 }) do
 		local s_Mid = Vec3((s_A.x + s_B.x) / 2 + s_Nx * l_Offset, (s_A.y + s_B.y) / 2, (s_A.z + s_B.z) / 2 + s_Nz * l_Offset)
 		local s_Kind = _EdgeHit({ s_A, s_Mid, s_B }, p_HalfWidth, p_Flags)
 		if s_Kind == nil then return s_Mid end
