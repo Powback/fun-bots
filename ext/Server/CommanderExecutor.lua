@@ -24,6 +24,7 @@ CommanderExecutor = class('CommanderExecutor')
 local m_Logger = Logger('CommanderExecutor', true)
 ---@type BotManager
 local m_BotManager = require('BotManager')
+local m_Vehicles = require('Vehicles')
 ---@type BotSpawner
 local m_BotSpawner = require('BotSpawner')
 ---@type NavZones
@@ -525,6 +526,51 @@ end
 
 -- ─── Progress (PluginManager notify, every bot-manager update) ─────────────
 
+---Launcher bots against enemy vehicles, every AT_CENSUS_EVERY s: per team, how many alive bots carry a rocket or
+---AT missile, how many enemy ground vehicles are crewed, the closest such pair and how many pairs are within the
+---launcher range (Config.MaxShootDistanceRocket). Attempt 37 ran 88 minutes with 0 AT shots; this says whether
+---the two ever meet, before anything about aiming or firing is changed.
+local AT_CENSUS_EVERY = 30.0
+function CommanderExecutor:_AtCensus()
+	local s_Range = Config.MaxShootDistanceRocket or 150
+	for _, l_Team in ipairs({ TeamId.Team1, TeamId.Team2 }) do
+		local s_Launchers = {}
+		for _, l_Bot in ipairs(m_BotManager:GetBots(l_Team)) do
+			local s_Soldier = l_Bot.m_Player and l_Bot.m_Player.soldier
+			local s_Gadget = l_Bot.m_PrimaryGadget
+			if s_Soldier ~= nil and s_Gadget ~= nil and (s_Gadget.type == WeaponTypes.Rocket or s_Gadget.type == WeaponTypes.MissileLand)
+				and (l_Bot.m_Player.controlledControllable == nil or l_Bot.m_Player.controlledControllable == s_Soldier) then
+				s_Launchers[#s_Launchers + 1] = { Bot = l_Bot, Pos = s_Soldier.worldTransform.trans }
+			end
+		end
+		local s_Vehicles = {}
+		local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
+		local s_Entity = s_Iterator:Next()
+		while s_Entity ~= nil do
+			local s_C = ControllableEntity(s_Entity)
+			local s_Driver = s_C:GetPlayerInEntry(0)
+			if s_Driver ~= nil and s_Driver.teamId ~= l_Team then
+				s_Vehicles[#s_Vehicles + 1] = { Name = tostring(m_Vehicles:GetVehicleNameOfEntity(s_C)), Pos = s_C.transform.trans }
+			end
+			s_Entity = s_Iterator:Next()
+		end
+		local s_Best, s_BestText, s_InRange = math.huge, '-', 0
+		for _, l_L in ipairs(s_Launchers) do
+			for _, l_V in ipairs(s_Vehicles) do
+				local s_D = l_L.Pos:Distance(l_V.Pos)
+				if s_D <= s_Range then s_InRange = s_InRange + 1 end
+				if s_D < s_Best then
+					s_Best = s_D
+					s_BestText = string.format('%s (%s) %.0f m from %s at (%.0f,%.0f), shooting at %s', l_L.Bot.m_Player.name, tostring(l_L.Bot.m_PrimaryGadget.name),
+						s_D, l_V.Name, l_V.Pos.x, l_V.Pos.z, tostring(l_L.Bot._ShootPlayer and l_L.Bot._ShootPlayer.name))
+				end
+			end
+		end
+		m_Logger:Write(string.format('AT census team %d: %d launcher bots on foot, %d crewed enemy vehicles, %d pairs within %d m; closest: %s',
+			l_Team, #s_Launchers, #s_Vehicles, s_InRange, s_Range, s_BestText))
+	end
+end
+
 function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 	-- the live engine's verdict on the vehicle mesh, a few hundred rays per pass until it is done
 	if not self.m_VehicleCheckFailed then
@@ -536,6 +582,10 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 	end
 	self:_StartPending()
 	local s_Now = m_Utilities:GetTime()
+	if s_Now - (self.m_AtCensusAt or 0) >= AT_CENSUS_EVERY then
+		self.m_AtCensusAt = s_Now
+		pcall(function() self:_AtCensus() end)
+	end
 	if s_Now < self.m_NextUpdate then return end
 	self.m_NextUpdate = s_Now + UPDATE_INTERVAL
 
