@@ -39,6 +39,8 @@ local nav = {
 		return best
 	end,
 	Route = function(_, _, a, b) return { a, b } end,
+	VehicleClassBit = function() return nil end,
+	ClassParts = function(_, mesh) return mesh.Part end,
 	PointsAround = function(_, mesh, pos, range)
 		local out = {}
 		for i, p in ipairs(mesh.Points) do if (p.X - pos.x) ^ 2 + (p.Z - pos.z) ^ 2 <= range * range then out[#out + 1] = i end end

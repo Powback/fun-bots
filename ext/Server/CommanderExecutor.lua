@@ -164,11 +164,12 @@ local MAX_BRIDGE = 900.0  -- metres: longest straight walk off the mesh
 ---The mesh point closest to p_Position among the points of one connected part. The mesh falls apart into
 ---parts (Mesh.Part[point]) and a route only exists inside one, so the geometrically closest point to a
 ---click is often unreachable for the bot (another part: a roof, the carrier, a fenced yard).
-local function _ClosestInPart(p_Mesh, p_Part, p_Position)
+local function _ClosestInPart(p_Mesh, p_Part, p_Position, p_Parts)
+	local s_Parts = p_Parts or p_Mesh.Part
 	local s_Best, s_BestDistance = nil, math.huge
 	local s_X, s_Y, s_Z = p_Position.x, p_Position.y, p_Position.z
 	for l_Index, l_Point in ipairs(p_Mesh.Points) do
-		if p_Mesh.Part[l_Index] == p_Part then
+		if s_Parts[l_Index] == p_Part then
 			local s_Distance = (l_Point.X - s_X) ^ 2 + ((l_Point.Y - s_Y) * 2.0) ^ 2 + (l_Point.Z - s_Z) ^ 2
 			if s_Distance < s_BestDistance then
 				s_Best, s_BestDistance = l_Index, s_Distance
@@ -338,7 +339,11 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 	if s_From == nil then return nil, string.format('no drivable ground within %d m', VEHICLE_ATTACH) end
 	local s_First = s_Mesh.Points[s_From]
 	if math.abs(s_First.Y - s_Here.y) > 2.5 then return nil, 'the drivable ground is on another level' end
-	local s_To = _ClosestInPart(s_Mesh, s_Mesh.Part[s_From], p_End)
+	-- the vehicle's class: edges that pass something only some classes break (a guardrail a tank drives
+	-- through, a transport does not) are open to those classes only
+	local s_Class = m_NavZones:VehicleClassBit(s_Mesh, s_Vehicle)
+	local s_Parts = m_NavZones:ClassParts(s_Mesh, s_Class)
+	local s_To = _ClosestInPart(s_Mesh, s_Parts[s_From], p_End, s_Parts)
 	if s_To == nil or s_To == s_From then return nil, 'no useful reachable vehicle route' end
 	local s_Last = s_Mesh.Points[s_To]
 	local s_StartDistance = math.sqrt((s_Here.x - p_End.x) ^ 2 + (s_Here.z - p_End.z) ^ 2)
@@ -347,7 +352,7 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
 			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
 	end
-	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed)
+	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, nil, s_Class)
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
 	if (s_First.X - s_Here.x) ^ 2 + (s_First.Z - s_Here.z) ^ 2 > 9.0 then

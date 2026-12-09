@@ -371,8 +371,15 @@ local function _ParseMesh(p_Data)
 	s_Mesh.Grid = _BuildGrid(s_Mesh.Points)
 
 	local s_Edges = p_Data.edges or {}
+	-- Per vehicle class (the bake's vehicle section, rm-commander tools/navbake/ram_classes.py): classes
+	-- [{bit, name, vehicles}] and edgeMasks {"<0-based edge index>": bits}; an edge without a mask is open to
+	-- every class. A masked edge passes something only some classes break by driving into it (XP1_001: the
+	-- guardrail and razor wire IFVs and tanks break, transports do not), from the level's material grid.
+	local s_Masks = type(p_Data.edgeMasks) == 'table' and p_Data.edgeMasks or {}
+	if type(p_Data.classes) == 'table' then s_Mesh.Classes = p_Data.classes end
 	for l_Index = 1, #s_Edges do
 		local l_Edge = s_Edges[l_Index]
+		local s_Mask = tonumber(s_Masks[tostring(l_Index - 1)])
 		local s_A = math.floor(l_Edge[1]) + 1
 		local s_B = math.floor(l_Edge[2]) + 1
 		if s_Mesh.Points[s_A] ~= nil and s_Mesh.Points[s_B] ~= nil then
@@ -401,10 +408,10 @@ local function _ParseMesh(p_Data)
 			-- A jump down: one way only.
 			local s_OneWay = tonumber(l_Edge[7]) or 0
 			table.insert(s_Mesh.Neighbours[s_A], { To = s_B, Cost = s_Cost, Corners = s_Corners, Jumps = s_Jumps, Penalty = 0.0,
-				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil })
+				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask })
 			table.insert(s_Mesh.Neighbours[s_B],
 				{ To = s_A, Cost = s_Cost, Corners = s_Reversed, Jumps = s_JumpsReversed, Penalty = 0.0,
-					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil })
+					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask })
 		end
 	end
 
@@ -1119,6 +1126,51 @@ function NavZones:_WallScanStep()
 	return false
 end
 
+---The class bit of a vehicle on the vehicle mesh: its blueprint (the partition holding its VehicleEntityData)
+---named in the bake's classes. 0 when the mesh has classes but this vehicle is in none (masked edges stay closed
+---to it), nil when the mesh has no classes (no masks either).
+---@return integer|nil
+function NavZones:VehicleClassBit(p_Mesh, p_Controllable)
+	if p_Mesh == nil or p_Mesh.Classes == nil then return nil end
+	local s_Ok, s_Name = pcall(function() return string.lower(tostring(p_Controllable.data.partition.name)) end)
+	if not s_Ok then return 0 end
+	for _, l_Class in ipairs(p_Mesh.Classes) do
+		for _, l_Vehicle in ipairs(l_Class.vehicles or {}) do
+			if string.lower(l_Vehicle) == s_Name then return math.floor(l_Class.bit) end
+		end
+	end
+	return 0
+end
+
+---Connected parts of a mesh for one vehicle class (edges masked against the class do not connect); cached per
+---class until the mesh changes. nil class = the mesh's own parts.
+---@return table<integer, integer> point -> part
+function NavZones:ClassParts(p_Mesh, p_ClassBit)
+	if p_ClassBit == nil then return p_Mesh.Part end
+	p_Mesh.ClassParts = p_Mesh.ClassParts or {}
+	local s_Cached = p_Mesh.ClassParts[p_ClassBit]
+	if s_Cached ~= nil and s_Cached.Topology == self._Topology then return s_Cached.Part end
+	local s_Part, s_Count = {}, 0
+	for l_Start = 1, #p_Mesh.Points do
+		if s_Part[l_Start] == nil then
+			s_Count = s_Count + 1
+			s_Part[l_Start] = s_Count
+			local s_Stack = { l_Start }
+			while #s_Stack > 0 do
+				local s_Current = table.remove(s_Stack)
+				for _, l_Edge in ipairs(p_Mesh.Neighbours[s_Current]) do
+					if s_Part[l_Edge.To] == nil and not l_Edge.Removed and (l_Edge.Mask == nil or (l_Edge.Mask & p_ClassBit) ~= 0) then
+						s_Part[l_Edge.To] = s_Count
+						s_Stack[#s_Stack + 1] = l_Edge.To
+					end
+				end
+			end
+		end
+	end
+	p_Mesh.ClassParts[p_ClassBit] = { Topology = self._Topology, Part = s_Part }
+	return s_Part
+end
+
 function NavZones:GetVehicleMesh()
 	return self._VehicleMesh
 end
@@ -1672,7 +1724,8 @@ end
 ---@param p_Danger? table<integer, number> metres added per point (GetDanger: where its team was killed lately)
 ---@return integer[]|nil points from p_From to p_To
 ---@return number cost of the way (with the spread)
-function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger)
+---@param p_ClassBit integer|nil the vehicle class bit (vehicle mesh): masked edges without it are closed
+function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit)
 	if p_From == p_To then
 		return { p_From }, 0.0
 	end
@@ -1708,7 +1761,8 @@ function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger)
 			for l_Index = 1, #s_Neighbours do
 				local l_Edge = s_Neighbours[l_Index]
 				local s_To = l_Edge.To
-				if not l_Edge.Removed and not l_Edge.Against and not s_Closed[s_To] then
+				if not l_Edge.Removed and not l_Edge.Against and not s_Closed[s_To]
+					and (p_ClassBit == nil or l_Edge.Mask == nil or (l_Edge.Mask & p_ClassBit) ~= 0) then
 					local s_Point = s_Points[s_To]
 					local s_Step = l_Edge.Cost
 					if p_Seed ~= nil then

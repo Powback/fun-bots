@@ -1,0 +1,47 @@
+-- Deterministic test for per-class vehicle edges (the bake's classes / edgeMasks): a masked edge is open only to
+-- the classes in its mask, the class of a vehicle comes from its blueprint partition, and parts are per class.
+--   tools/lua54 tools/test-vehicle-classes.lua
+local HERE = arg and arg[0] and arg[0]:match('^(.*)/tools/[^/]+$') or '.'
+function class(p_Name)
+	local c = {}
+	c.__index = c
+	return setmetatable(c, { __call = function(cls, ...) local o = setmetatable({}, cls); if o.__init then o:__init(...) end; return o end })
+end
+Logger = function() return { Write = function() end, Warning = function() end, Error = function() end } end
+Debug = { Server = { PATH = false } }
+Events = { Subscribe = function() end, Dispatch = function() end }
+NetEvents = Events
+SharedUtils = { GetTime = function() return 0 end, GetLevelName = function() return 'Levels/TEST/TEST' end }
+RayCastFlags = { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 4 }
+Vec3 = function(x, y, z)
+	return { x = x, y = y, z = z, Distance = function(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2) end }
+end
+package.preload['NodeCollection'] = function() return {} end
+package.preload['__shared/Utils/MinHeap'] = function() return dofile(HERE .. '/ext/Shared/Utils/MinHeap.lua') end
+local nz = dofile(HERE .. '/ext/Server/NavZones.lua')
+-- 0 - 1 - 2: the edge 1-2 passes a guardrail only IFV (2) and MBT (4) break: mask 6
+local vehicle = {
+	points = { { 0, 0, 0, 5, 0, 0 }, { 10, 0, 0, 5, 0, 0 }, { 20, 0, 0, 5, 0, 0 } },
+	edges = { { 0, 1, 10, {}, 0, {}, 0 }, { 1, 2, 10, {}, 0, {}, 0 } },
+	classes = { { bit = 1, name = 'Light/Armored', vehicles = { 'vehicles/humveearmored/humveearmored' } },
+		{ bit = 2, name = 'IFV/IFV', vehicles = { 'vehicles/lav25/lav25' } }, { bit = 4, name = 'MBT/MBT', vehicles = { 'vehicles/t90/t90' } } },
+	edgeMasks = { ['1'] = 6 },
+}
+nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = vehicle })
+local mesh = nz:GetVehicleMesh()
+local function controllable(p_Partition) return { data = { partition = { name = p_Partition } } } end
+local humvee = nz:VehicleClassBit(mesh, controllable('Vehicles/HumveeArmored/HumveeArmored'))
+local tank = nz:VehicleClassBit(mesh, controllable('Vehicles/T90/T90'))
+local unknown = nz:VehicleClassBit(mesh, controllable('Vehicles/Unknown/Unknown'))
+assert(humvee == 1 and tank == 4 and unknown == 0, 'classes from the blueprint partition, case-insensitive')
+assert(nz:Route(mesh, 1, 3, nil, nil, tank) ~= nil, 'a tank drives through the guardrail')
+assert(nz:Route(mesh, 1, 3, nil, nil, humvee) == nil, 'a transport does not')
+assert(nz:Route(mesh, 1, 3, nil, nil, unknown) == nil, 'an unclassified vehicle keeps masked edges closed')
+assert(nz:Route(mesh, 1, 3) ~= nil, 'no class: the mesh as baked')
+local tankParts, humveeParts = nz:ClassParts(mesh, tank), nz:ClassParts(mesh, humvee)
+assert(tankParts[1] == tankParts[3], 'one part for the tank')
+assert(humveeParts[1] == humveeParts[2] and humveeParts[2] ~= humveeParts[3], 'two parts for the transport')
+-- a mesh without classes: no class bit, every edge open
+nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = vehicle.points, edges = vehicle.edges } })
+assert(nz:VehicleClassBit(nz:GetVehicleMesh(), controllable('Vehicles/T90/T90')) == nil)
+print('PASS: per-class edges: tanks through the guardrail, transports not, parts per class, classes from the blueprint')
