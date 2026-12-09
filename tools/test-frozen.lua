@@ -1,5 +1,5 @@
 -- Deterministic test for the frozen-member check: a bot holding a route that does not move 1.5 m in 45 s is
--- respawned (Kill 'frozen'); one that moves, one without points, one in a vehicle is left alone.
+-- REPORTED once per spot and never killed; one that moves, one without points, one in a vehicle is left alone.
 --   tools/lua54 tools/test-frozen.lua
 local HERE = arg and arg[0] and arg[0]:match('^(.*)/tools/[^/]+$') or '.'
 function class(p_Name)
@@ -51,7 +51,9 @@ for t = 0, 60, 5 do
 	walker.m_Player.soldier.worldTransform.trans = Vec3(10 + t, 0, 10)
 	ai:_Frozen(state, all, t)
 end
-assert(frozen.Killed == 'frozen', 'the bot that never moved is respawned')
+assert(frozen.Killed == nil, 'never killed')
+local function reports(name) local c = 0; for _, l in ipairs(logged) do if l:find(name .. ' frozen at', 1, true) then c = c + 1 end end; return c end
+assert(reports('frozen') == 1, 'the bot that never moved is reported once: ' .. reports('frozen'))
 assert(walker.Killed == nil and idle.Killed == nil and rider.Killed == nil, 'moving, idle and riding bots are left alone')
 assert(logged[#logged]:find('frozen at %(10,0,10%) for %d+ s with 1 way%-points'), logged[#logged])
 assert(dispatched[1] and dispatched[1][1] == 'RMCommander:SquadReport' and dispatched[1][4] == 'frozen', 'reported to the commander')
@@ -61,7 +63,7 @@ for t = 0, 60, 5 do
 	creeper.m_Player.soldier.worldTransform.trans = Vec3(t % 2, 0, 0)
 	ai:_Frozen(state, { creeper }, t)
 end
-assert(creeper.Killed == 'frozen', 'a metre of jitter does not count as moving')
+assert(creeper.Killed == nil and reports('creeper') == 1, 'a metre of jitter does not count as moving')
 -- within the hold time nothing happens, and the anchor resets once the bot is near its point
 local late = bot('late', 0, 0, far)
 for t = 0, 40, 5 do ai:_Frozen(state, { late }, t) end
@@ -81,5 +83,5 @@ local follower = bot('follower', 0, 0, far); follower._FollowTargetPlayer = lead
 for t = 0, 50, 5 do ai:_Frozen(state, { follower }, t, lead) end
 assert(follower.Killed == nil and #walked == 1 and walked[1][2] == 'catchup' and follower._FollowTargetPlayer == nil, 'routed to the leader first')
 for t = 55, 100, 5 do ai:_Frozen(state, { follower }, t, lead) end
-assert(follower.Killed == 'frozen', 'still frozen after the catch-up route: respawned')
-print('PASS: frozen member respawned, moving/idle/riding left alone, jitter counts as frozen')
+assert(follower.Killed == nil and reports('follower') == 1, 'still frozen after the catch-up route: reported, not killed')
+print('PASS: frozen member reported once and never killed, followers routed first, moving/idle/riding/fighting left alone')

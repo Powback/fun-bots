@@ -39,7 +39,7 @@ local REVIVE_WAIT = 4.0        -- seconds a bot lies down before a medic goes (R
 local AMMO_LOW_MAGS = 1        -- spare magazines below which a rifleman resupplies the mate
 local REPLAN_MEMBERS = 15.0    -- seconds between re-placing members at the objective
 local STUCK_SECONDS = 8.0      -- a leader without a metre of progress for this long gives its connection up
-local FROZEN_SECONDS = 45.0    -- a member with a route pending that has not moved 1.5 m for this long is respawned
+local FROZEN_SECONDS = 45.0    -- a member with a route pending that has not moved 1.5 m for this long is reported (once per spot)
 local FROZEN_MOVE = 1.5
 local CONTACT_MEMORY = 12.0    -- seconds a contact lives on after the last sighting
 local CONTACT_RANGE = 90.0     -- metres: an enemy seen farther away is reported, not fought as a squad
@@ -1224,7 +1224,9 @@ end
 ---A bot that holds a route and does not move: a member stood at one spot through gather, mount and move for ten
 ---minutes (XP1_001, attempt 16: alive, state Moving, way-points re-issued every 8 s, never a metre), took the lead
 ---when the leader died and held the squad there. The stuck detector only watches the leader's progress to its next
----point; this watches every member. No metre and a half in FROZEN_SECONDS with a point pending: respawn it.
+---point; this watches every member. No metre and a half in FROZEN_SECONDS with a point pending: a follower is routed
+---to its leader over the mesh (following has no route of its own); anything else is REPORTED with its spot and command,
+---never respawned: killing it hid mesh defects (the walk mesh over the highway embankment) at a ticket each.
 function SquadLeaderAI:_Frozen(p_State, p_Alive, p_Now, p_Leader)
 	for _, l_Bot in ipairs(p_Alive) do
 		local s_Next = l_Bot._FollowWayPoints and l_Bot._FollowWayPoints[1]
@@ -1239,22 +1241,22 @@ function SquadLeaderAI:_Frozen(p_State, p_Alive, p_Now, p_Leader)
 			l_Bot._FrozenAnchor = { Pos = Vec3(s_Pos.x, s_Pos.y, s_Pos.z), At = p_Now }
 		elseif p_Now - s_Anchor.At > FROZEN_SECONDS and l_Bot._FollowTargetPlayer ~= nil and not s_Anchor.Nudged and p_Leader ~= nil and l_Bot ~= p_Leader then
 			-- a follower standing still (8 of 10 frozen bots of attempt 18, the leader 9-237 m away): the follow
-			-- mode has no route of its own, so give it one over the mesh first; a second 45 s respawns it
+			-- mode has no route of its own, so give it one over the mesh first; a second 45 s is reported
 			s_Anchor.Nudged = true
 			s_Anchor.At = p_Now
 			_Unfollow(p_State, l_Bot)
 			local s_LeaderPos = _Pos(p_Leader)
 			local s_Routed = _Walk(l_Bot, 'catchup', s_LeaderPos)
 			m_Logger:Write(string.format('squad %d/%d: %s frozen following at (%.0f,%.0f,%.0f), the leader %.0f m away: %s', p_State.Team, p_State.Squad,
-				l_Bot.m_Player.name, s_Pos.x, s_Pos.y, s_Pos.z, _Flat(s_Pos, s_LeaderPos), s_Routed and 'routed to it over the mesh' or 'no route, respawning next'))
+				l_Bot.m_Player.name, s_Pos.x, s_Pos.y, s_Pos.z, _Flat(s_Pos, s_LeaderPos), s_Routed and 'routed to it over the mesh' or 'no route from here'))
 		elseif p_Now - s_Anchor.At > FROZEN_SECONDS then
-			local s_Text = string.format('%s frozen at (%.0f,%.0f,%.0f) for %.0f s with %d way-points, the next %.0f m away (command %s, following %s): respawning',
+			local s_Text = string.format('%s frozen at (%.0f,%.0f,%.0f) for %.0f s with %d way-points, the next %.0f m away (command %s, following %s)',
 				l_Bot.m_Player.name, s_Pos.x, s_Pos.y, s_Pos.z, p_Now - s_Anchor.At, #l_Bot._FollowWayPoints, _Flat(s_Pos, s_Next.Position),
 				tostring(l_Bot._RemoteWalk and l_Bot._RemoteWalk.CommandId), tostring(l_Bot._FollowTargetPlayer ~= nil))
 			m_Logger:Write(string.format('squad %d/%d: %s', p_State.Team, p_State.Squad, s_Text))
 			Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'frozen', s_Text, s_Pos.x, s_Pos.y, s_Pos.z)
-			l_Bot._FrozenAnchor = nil
-			pcall(function() l_Bot:Kill('frozen') end)
+			-- once per spot: the anchor stays, so the same bot standing on is not reported again until it moves
+			s_Anchor.At = math.huge
 		end
 	end
 end
