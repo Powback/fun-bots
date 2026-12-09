@@ -107,6 +107,8 @@ function NavZones:__init()
 end
 
 function NavZones:Clear()
+	self._VehicleCheck = nil
+	self._VehicleCheckDone = nil
 	---@type table<string, NavZone>
 	self._Zones = {}
 	---@type NavZone|nil
@@ -695,6 +697,89 @@ end
 ---The mesh (a zone without name and points of its own). nil without mesh.
 ---@return NavZone|nil
 ---The vehicle mesh (the bake's `vehicle` section), nil without one.
+-- ─── in-engine check of the vehicle mesh ─────────────────────────────────────
+-- The bake sees the shipped level; RealityMod places HESCO rows, walls and houses on top (RMLevels), other
+-- vehicles park in the way, and a straightened route can cut a corner the bake's cells allowed. So once per
+-- level the live engine is asked: a ray VEHICLE_RAY_HEIGHT above the ground along every segment of every
+-- vehicle edge (point -> corners -> point). A hit on a STATIC body whose face is near-vertical (a wall, a
+-- fence, a HESCO; not a ramp surface, not a vehicle or a soldier) removes the edge both ways. Budgeted per
+-- call from the executor's pre-update pass (~8k edges in a few seconds). Measured need: every vehicle stall
+-- of three runs on XP1_001 stood in front of something the mesh did not know.
+local VEHICLE_RAY_HEIGHT = 1.0
+local VEHICLE_CHECK_PER_CALL = 120
+local VEHICLE_WALL_NORMAL_Y = 0.6
+
+local function _StaticWallHit(p_Hits)
+	if p_Hits == nil or #p_Hits == 0 then return nil end
+	local s_Hit = p_Hits[1]
+	if s_Hit.rigidBody == nil then return nil end -- terrain
+	local s_Ok, s_Kind = pcall(function() return s_Hit.rigidBody.typeInfo.name end)
+	if not s_Ok or type(s_Kind) ~= 'string' then return nil end
+	if s_Kind:find('Vehicle') or s_Kind:find('Soldier') or s_Kind:find('Character') then return nil end
+	if s_Hit.normal ~= nil and math.abs(s_Hit.normal.y) >= VEHICLE_WALL_NORMAL_Y then return nil end -- a surface, not a face
+	return s_Kind, s_Hit.position
+end
+
+---One budgeted step of the check; call it every pre-update until it reports done (then it is a no-op).
+---@return boolean done
+function NavZones:VehicleCheckStep()
+	local s_Mesh = self._VehicleMesh
+	if s_Mesh == nil or self._VehicleCheckDone then return true end
+	if self._VehicleCheck == nil then
+		local s_List = {}
+		for l_A = 1, #s_Mesh.Points do
+			for _, l_Edge in ipairs(s_Mesh.Neighbours[l_A] or {}) do
+				if l_A < l_Edge.To then s_List[#s_List + 1] = { A = l_A, B = l_Edge.To, Edge = l_Edge } end
+			end
+		end
+		self._VehicleCheck = { Index = 1, Edges = s_List, Blocked = 0, Segments = 0, Since = SharedUtils:GetTime() }
+	end
+	local s_Check = self._VehicleCheck
+	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
+	local s_Points = s_Mesh.Points
+	local s_Budget = VEHICLE_CHECK_PER_CALL
+	while s_Budget > 0 do
+		local s_Item = s_Check.Edges[s_Check.Index]
+		if s_Item == nil then
+			self._VehicleCheckDone = true
+			_ComputeParts(s_Mesh)
+			m_Logger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces (%d ray segments, %.1f s)',
+				s_Check.Blocked, #s_Check.Edges, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since))
+			return true
+		end
+		local s_A, s_B = s_Points[s_Item.A], s_Points[s_Item.B]
+		local s_Chain = { Vec3(s_A.X, s_A.Y, s_A.Z) }
+		for _, l_Corner in ipairs(s_Item.Edge.Corners or {}) do s_Chain[#s_Chain + 1] = l_Corner end
+		s_Chain[#s_Chain + 1] = Vec3(s_B.X, s_B.Y, s_B.Z)
+		local s_Kind, s_Where = nil, nil
+		for l_Index = 1, #s_Chain - 1 do
+			local s_From = Vec3(s_Chain[l_Index].x, s_Chain[l_Index].y + VEHICLE_RAY_HEIGHT, s_Chain[l_Index].z)
+			local s_To = Vec3(s_Chain[l_Index + 1].x, s_Chain[l_Index + 1].y + VEHICLE_RAY_HEIGHT, s_Chain[l_Index + 1].z)
+			s_Check.Segments = s_Check.Segments + 1
+			s_Budget = s_Budget - 1
+			local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, s_Flags) end)
+			if s_Ok then
+				s_Kind, s_Where = _StaticWallHit(s_Hits)
+				if s_Kind ~= nil then break end
+			end
+		end
+		if s_Kind ~= nil then
+			s_Check.Blocked = s_Check.Blocked + 1
+			for _, l_Pair in ipairs({ { s_Item.A, s_Item.B }, { s_Item.B, s_Item.A } }) do
+				for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
+					if l_Edge.To == l_Pair[2] then l_Edge.Removed = true end
+				end
+			end
+			if s_Check.Blocked <= 40 then
+				m_Logger:Write(string.format('vehicle edge %d-%d blocked in-engine by %s at (%.0f,%.0f,%.0f)', s_Item.A, s_Item.B, s_Kind,
+					s_Where and s_Where.x or 0, s_Where and s_Where.y or 0, s_Where and s_Where.z or 0))
+			end
+		end
+		s_Check.Index = s_Check.Index + 1
+	end
+	return false
+end
+
 function NavZones:GetVehicleMesh()
 	return self._VehicleMesh
 end

@@ -484,6 +484,8 @@ end
 -- ─── Progress (PluginManager notify, every bot-manager update) ─────────────
 
 function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
+	-- the live engine's verdict on the vehicle mesh, a few hundred rays per pass until it is done
+	pcall(function() m_NavZones:VehicleCheckStep() end)
 	self:_StartPending()
 	local s_Now = m_Utilities:GetTime()
 	if s_Now < self.m_NextUpdate then return end
