@@ -723,7 +723,8 @@ local VEHICLE_WALL_SCAN = {
 	-- US park, RU park, the US overpass foot (4 of 5 US rides of attempt 16 ended at (60,164,313)), the two
 	-- RU stall spots of attempt 17 ((20,157,-409) 208 m and (15,150,-254) 100 m short of their objectives)
 	XP1_001 = { { 180, 320, 310, 460, 165 }, { 200, -330, 290, -180, 154 }, { 20, 230, 100, 345, 165 },
-		{ -10, -440, 50, -380, 157 }, { -15, -290, 45, -225, 150 } },
+		{ -10, -440, 50, -380, 157 }, { -15, -290, 45, -225, 150 },
+		{ -50, 120, 5, 200, 150 }, { -60, 15, -30, 50, 148 } }, -- the highway-to-city crossing and the way into the centre (attempt 32)
 }
 local VEHICLE_WALL_SCAN_STEP = 2.0
 local VEHICLE_WALL_SCAN_PER_CALL = 100
@@ -735,7 +736,7 @@ local VEHICLE_GRADE_MAX = 0.85 -- rise over run above this (40 degrees) is never
 local VEHICLE_NARROW_HALF_WIDTH = 1.0 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide and brushes through; 1.6 cut the spawn bays, 1.2 the RU park's container chicane)
 -- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
 -- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
-local VEHICLE_CHECK_REPORT = { XP1_001 = { { 180, 320, 310, 460 }, { 20, 230, 100, 345 }, { 225, -260, 290, -180 } } } -- the US park; the overpass foot where every US ride stalled; the RU park
+local VEHICLE_CHECK_REPORT = { XP1_001 = { { 180, 320, 310, 460 }, { 20, 230, 100, 345 }, { 225, -260, 290, -180 }, { -50, 120, 5, 200 }, { -60, 15, -30, 50 } } } -- the US park; the overpass foot where every US ride stalled; the RU park
 local VEHICLE_RAY_HEIGHTS = { 0.5, 1.5 } -- every ray at kerb height and at body height: the overpass foot on XP1_001 has something ~1.5 m up that every ride met and no 0.5 m ray saw
 
 ---The ground under a vehicle point: the LOWEST surface within +8/-12 m of it (a point standing on a HESCO
