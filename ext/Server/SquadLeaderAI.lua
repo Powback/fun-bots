@@ -63,6 +63,17 @@ local RIDE_RETRY = 120.0       -- seconds before a squad looks for a vehicle aga
 
 local KIT_ROLES = { 'Medic', 'AutomaticRifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
 
+-- Armour crews (objective.armour = RealityMod vehicle name): the squad holds RM's key for that vehicle, wears
+-- the Crewman kit, mounts it anywhere on the level, drives to a stand-off from the objective and fights from
+-- the seats (fun-bots' vehicle attacking per seat). It never dismounts of its own accord: a crew on foot is a
+-- wasted key. Without its vehicle (destroyed, not respawned yet) it holds where it is.
+local ARMOUR_STANDOFF = 110.0  -- metres short of the objective where the vehicle stops and overwatches
+local ARMOUR_CLAIM_RETRY = 20.0 -- seconds between key claims while RM refuses one
+local ARMOUR_KIT_RETRY = 30.0  -- seconds between live kit changes for a crew member without the Crewman kit
+local ARMOUR_RETRY = 10.0      -- seconds before a crew looks for its vehicle again after losing a ride
+local ARMOUR_REROUTES = 3      -- stuck re-routes before the vehicle overwatches where it stands
+local ARMOUR_KIT = 'Crewman'
+
 function SquadLeaderAI:__init()
 	self.m_Squads = {}  -- "team:squad" -> state
 	self.m_Next = 0.0
@@ -73,6 +84,7 @@ function SquadLeaderAI:__init()
 	end)
 	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Squads = {} end)
 	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
+	Events:Subscribe('RMCommander:VehicleSquadResult', self, self.OnVehicleSquadResult)
 end
 
 ---Ids cross mod boundaries as floats (3.0): the key is always made of integers.
@@ -101,8 +113,26 @@ function SquadLeaderAI:SetObjective(p_Team, p_Squad, p_Objective)
 		and math.abs(s_Old.x - p_Objective.x) < 3 and math.abs(s_Old.z - p_Objective.z) < 3
 	s_State.Objective = p_Objective
 	s_State.OrderId = p_Objective and p_Objective.orderId or s_State.OrderId
+	if p_Objective ~= nil and p_Objective.armour ~= nil then
+		if s_State.Armour == nil or s_State.Armour.Name ~= p_Objective.armour then
+			s_State.Armour = { Name = p_Objective.armour, Claimed = false, ClaimedAt = -1000.0, KitAt = {}, Reroutes = 0 }
+		end
+	elseif s_State.Armour ~= nil then
+		-- infantry again: hand the key back (RM resets the squad type and the kit reservations with it)
+		local s_LeaderBot = s_State.LeaderId and m_BotManager:GetBotById(s_State.LeaderId) or nil
+		if s_LeaderBot ~= nil and s_LeaderBot.m_Player ~= nil then Events:Dispatch('RMCommander:ReleaseVehicle', s_LeaderBot.m_Player.id) end
+		s_State.Armour = nil
+		if s_State.Ride ~= nil and s_State.Ride.Armour then s_State.Ride.Stage = 'dismount' end
+	end
 	if not s_Same then
-		if s_State.Ride ~= nil then s_State.Ride.Stage = 'dismount' end
+		if s_State.Ride ~= nil then
+			if s_State.Ride.Armour and p_Objective ~= nil and p_Objective.armour ~= nil then
+				-- a new target for a mounted crew: route again from where it stands
+				s_State.Ride.Stage = 'reroute'
+			else
+				s_State.Ride.Stage = 'dismount'
+			end
+		end
 		s_State.Phase = p_Objective == nil and 'idle' or (p_Objective.kind == 'hold' and 'hold' or 'gather')
 		s_State.GatherSince = nil
 		s_State.Placed = {}
@@ -139,6 +169,8 @@ end
 function SquadLeaderAI:KitFor(p_Bot)
 	local s_Player = p_Bot.m_Player
 	if s_Player == nil or s_Player.squadId == 0 then return nil end
+	local s_State = self.m_Squads[_Key(s_Player.teamId, s_Player.squadId)]
+	if s_State ~= nil and s_State.Objective ~= nil and s_State.Objective.armour ~= nil then return ARMOUR_KIT end
 	if s_Player.isSquadLeader then return 'SquadLeader' end
 	local s_Members = {}
 	for _, l_Bot in ipairs(m_BotManager:GetBots(s_Player.teamId)) do
@@ -151,6 +183,25 @@ function SquadLeaderAI:KitFor(p_Bot)
 		if l_Id == s_Player.id then return KIT_ROLES[l_Index] or 'Rifleman' end
 	end
 	return 'Rifleman'
+end
+
+---RealityMod's answer to a key claim, a key release or a live kit change (CommanderVehicleSquads).
+function SquadLeaderAI:OnVehicleSquadResult(p_PlayerId, p_What, p_Ok, p_Text)
+	local s_Id = math.tointeger(tonumber(p_PlayerId) or -1) or -1
+	local s_Bot = m_BotManager:GetBotById(s_Id)
+	if s_Bot == nil or s_Bot.m_Player == nil then return end
+	local s_State = self.m_Squads[_Key(s_Bot.m_Player.teamId, s_Bot.m_Player.squadId)]
+	if p_What == 'claim' then
+		if s_State ~= nil and s_State.Armour ~= nil then
+			s_State.Armour.Claimed = p_Ok and true or false
+			s_State.Armour.ClaimText = tostring(p_Text)
+		end
+		m_Logger:Write(string.format('armour claim by %s: %s %s', s_Bot.m_Player.name, p_Ok and 'ok' or 'no', tostring(p_Text)))
+	elseif p_What == 'kit' then
+		if not p_Ok then m_Logger:Write(string.format('kit change for %s refused: %s', s_Bot.m_Player.name, tostring(p_Text))) end
+	elseif p_What == 'release' then
+		m_Logger:Write(string.format('armour release by %s: %s %s', s_Bot.m_Player.name, p_Ok and 'ok' or 'no', tostring(p_Text)))
+	end
 end
 
 function SquadLeaderAI:OnLogisticsResult(p_PlayerId, p_What, p_Ok, p_Text)
@@ -600,6 +651,53 @@ local function _TransportNear(p_Team, p_Position, p_Key, p_Now)
 	return s_Best
 end
 
+---RealityMod's name of a vehicle entity (VehicleEntityData.nameSid, what its keys and seat rules go by).
+local function _RmName(p_Entity)
+	local s_Ok, s_Name = pcall(function() return VehicleEntityData(p_Entity.data).nameSid end)
+	if s_Ok and type(s_Name) == 'string' then return s_Name end
+	return nil
+end
+
+---The crew's own vehicle: the closest live vehicle of that RM name anywhere on the level with a free driver
+---seat, not claimed by another squad (a tank is not shared), no enemy near it.
+local function _ArmourNear(p_Team, p_Position, p_Key, p_Now, p_Name)
+	local s_Best, s_BestDistance = nil, 1e9
+	local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
+	local s_Entity = s_Iterator:Next()
+	while s_Entity ~= nil do
+		local s_Ok, s_Distance, s_Controllable = pcall(function()
+			local s_C = ControllableEntity(s_Entity)
+			return s_C.transform.trans:Distance(p_Position), s_C
+		end)
+		if s_Ok and s_Distance < s_BestDistance and s_Controllable.entryCount >= 2 and _RmName(s_Controllable) == p_Name then
+			local s_Claim = m_VehicleClaims[s_Controllable.instanceId]
+			local s_Free = s_Claim == nil or s_Claim.Key == p_Key or s_Claim.Until < p_Now
+			if s_Free and s_Controllable:GetPlayerInEntry(0) == nil and _KnownOrGeneric(s_Controllable) ~= nil
+				and not _EnemyNear(p_Team, s_Controllable.transform.trans, 60.0) then
+				s_Best, s_BestDistance = s_Controllable, s_Distance
+			end
+		end
+		s_Entity = s_Iterator:Next()
+	end
+	if s_Best ~= nil then m_VehicleClaims[s_Best.instanceId] = { Key = p_Key, Until = p_Now + 600.0 } end
+	return s_Best
+end
+
+---Cut a vehicle route short so it ends ARMOUR_STANDOFF (or p_Standoff) before the target: the points up to the
+---first one inside the stand-off circle (at least the first point). Returns the points and the new reach.
+local function _Standoff(p_Points, p_Target, p_Standoff)
+	local s_Standoff = p_Standoff or ARMOUR_STANDOFF
+	local s_Out = {}
+	for l_Index, l_Point in ipairs(p_Points) do
+		local s_Pos = l_Point.Position or l_Point
+		local s_Dx, s_Dz = s_Pos.x - p_Target.x, s_Pos.z - p_Target.z
+		if l_Index > 1 and math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz) < s_Standoff then break end
+		s_Out[#s_Out + 1] = l_Point
+	end
+	local s_Last = s_Out[#s_Out]
+	return s_Out, s_Last and (s_Last.Position or s_Last) or nil
+end
+
 local function _ReleaseVehicle(p_Entity)
 	local s_Ok, s_Id = pcall(function() return p_Entity.instanceId end)
 	if s_Ok and s_Id ~= nil then m_VehicleClaims[s_Id] = nil end
@@ -639,6 +737,47 @@ end
 ---Runs the vehicle phases. true = the squad is mounting, riding or dismounting this tick.
 function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	local s_Ride = p_State.Ride
+	if s_Ride == nil and p_State.Armour ~= nil and p_Leader ~= nil then
+		-- an armour crew: the key first, then the Crewman kits, then its vehicle (anywhere on the level)
+		local s_Armour = p_State.Armour
+		if p_Now < (p_State.RideBlockedUntil or 0) then return false end
+		if not s_Armour.Claimed then
+			if p_Now - s_Armour.ClaimedAt >= ARMOUR_CLAIM_RETRY then
+				s_Armour.ClaimedAt = p_Now
+				Events:Dispatch('RMCommander:ClaimVehicle', p_Leader.m_Player.id, s_Armour.Name)
+			end
+			return false
+		end
+		local s_Kits = g_CommanderAI ~= nil and g_CommanderAI:Kits() or {}
+		for _, l_Bot in ipairs(p_Alive) do
+			local s_Id = l_Bot.m_Player.id
+			if s_Kits[s_Id] ~= nil and s_Kits[s_Id] ~= ARMOUR_KIT and p_Now - (s_Armour.KitAt[s_Id] or -1000.0) >= ARMOUR_KIT_RETRY then
+				s_Armour.KitAt[s_Id] = p_Now
+				Events:Dispatch('RMCommander:ChangeKit', s_Id, ARMOUR_KIT)
+			end
+		end
+		if p_Now - (p_State.RideChecked or 0) < 5.0 then return true end
+		p_State.RideChecked = p_Now
+		local s_LeaderPos = _Pos(p_Leader)
+		local s_Entity = _ArmourNear(p_State.Team, s_LeaderPos, p_State.Team .. ':' .. p_State.Squad, p_Now, s_Armour.Name)
+		if s_Entity == nil then
+			-- no vehicle (destroyed, not respawned): hold here, report every 30 s
+			for _, l_Bot in ipairs(p_Alive) do _Unfollow(p_State, l_Bot); _Hold(l_Bot, 'hold') end
+			if p_Now - (s_Armour.WaitedAt or 0) > 30.0 then
+				s_Armour.WaitedAt = p_Now
+				m_Logger:Write(string.format('squad %d/%d: armour crew waiting for a %s', p_State.Team, p_State.Squad, s_Armour.Name))
+				Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'wait', 'waiting for ' .. s_Armour.Name, s_LeaderPos.x, s_LeaderPos.y, s_LeaderPos.z)
+			end
+			return true
+		end
+		p_State.Care = nil
+		p_State.Ride = { Entity = s_Entity, DriverId = p_Leader.m_Player.id, Commands = {},
+			Since = p_Now, Stage = 'mount', Seated = {}, Walked = {}, Armour = true }
+		m_Logger:Write(string.format('squad %d/%d: crew mounting its %s %d m away, objective %d m', p_State.Team, p_State.Squad, s_Armour.Name,
+			math.floor(s_Entity.transform.trans:Distance(s_LeaderPos)), math.floor(_Flat(s_LeaderPos, p_Target))))
+		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'mount', 'crew mounting ' .. s_Armour.Name, s_LeaderPos.x, s_LeaderPos.y, s_LeaderPos.z)
+		return true
+	end
 	if s_Ride == nil then
 		-- worth it? a long way, a transport near, not just given one up, and nobody in contact
 		if (p_State.Phase ~= 'gather' and p_State.Phase ~= 'move') or p_State.Contact ~= nil then return false end
@@ -708,11 +847,19 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		local s_LeaderAboard = _Driver(p_Leader, s_Entity)
 		if s_LeaderAboard and (s_Aboard >= #p_Alive or (s_Ride.LeaderSince ~= nil and p_Now - s_Ride.LeaderSince > 15.0)) then
 			local s_Points, s_Reach, s_Note = g_CommanderExecutor:RouteVehicle(p_Leader, p_Target)
+			if s_Points == nil and s_Ride.Armour then
+				-- no route from here: overwatch where it stands rather than abandon the vehicle
+				m_Logger:Write(string.format('squad %d/%d: no vehicle route (%s), overwatching here', p_State.Team, p_State.Squad, tostring(s_Note or s_Reach)))
+				s_Ride.Stage = 'overwatch'
+				s_Ride.OverwatchSince = p_Now
+				return true
+			end
 			if s_Points == nil then
 				m_Logger:Write(string.format('squad %d/%d: no vehicle route (%s), getting out', p_State.Team, p_State.Squad, tostring(s_Note or s_Reach)))
 				s_Ride.Stage = 'dismount'
 				return true
 			end
+			if s_Ride.Armour then s_Points, s_Reach = _Standoff(s_Points, p_Target) end
 			s_Ride.Reach = s_Reach
 			_RideCommand(s_Ride, p_Leader, 'ride', s_Points)
 			-- fun-bots' driver waits up to 25 s for passengers of its own accord: the squad already waited
@@ -730,9 +877,69 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		elseif s_LeaderAboard then
 			s_Ride.LeaderSince = s_Ride.LeaderSince or p_Now
 			_RideCommand(s_Ride, p_Leader, 'wait', {}) -- the driver waits: no leftover walking points
-		elseif p_Now - s_Ride.Since > MOUNT_TIMEOUT then
+		elseif p_Now - s_Ride.Since > (s_Ride.Armour and MOUNT_TIMEOUT * 5 or MOUNT_TIMEOUT) then
 			m_Logger:Write(string.format('squad %d/%d: mounting took too long, walking', p_State.Team, p_State.Squad))
 			s_Ride.Stage = 'dismount'
+		end
+		return true
+	end
+	-- a mounted crew with a new target, or stuck: route again from where the vehicle stands
+	if s_Ride.Stage == 'reroute' then
+		if not _Driver(p_Leader, s_Entity) then
+			s_Ride.Stage = 'dismount'
+			return true
+		end
+		local s_Points, s_Reach, s_Note = g_CommanderExecutor:RouteVehicle(p_Leader, p_Target)
+		if s_Points == nil then
+			m_Logger:Write(string.format('squad %d/%d: no vehicle route (%s), overwatching here', p_State.Team, p_State.Squad, tostring(s_Note or s_Reach)))
+			s_Ride.Stage = 'overwatch'
+			s_Ride.OverwatchSince = p_Now
+			return true
+		end
+		s_Points, s_Reach = _Standoff(s_Points, p_Target)
+		s_Ride.Reach = s_Reach
+		_RideCommand(s_Ride, p_Leader, 'ride', s_Points)
+		p_Leader._VehicleWaitTimer = 0.0
+		p_Leader._VehicleWaited = 0.0
+		s_Ride.Stage = 'ride'
+		s_Ride.Anchor, s_Ride.AnchorAt = s_VehiclePos:Clone(), p_Now
+		s_Ride.RideSince = p_Now
+		s_Ride.Start = s_VehiclePos:Clone()
+		s_Ride.Moved = false
+		m_Logger:Write(string.format('squad %d/%d: armour rolling again, %d way-points', p_State.Team, p_State.Squad, #s_Points))
+		return true
+	end
+	-- overwatch: the vehicle stands at its stand-off and the crew fights from the seats (fun-bots' per-seat
+	-- vehicle attacking). It leaves only for a new target (SetObjective -> reroute) or when it lost its driver.
+	if s_Ride.Stage == 'overwatch' then
+		if not _Driver(p_Leader, s_Entity) then
+			s_Ride.Stage = 'dismount'
+			return true
+		end
+		if p_Leader._RemoteWalk ~= s_Ride.Commands[s_Ride.DriverId] then
+			_RideCommand(s_Ride, p_Leader, 'wait', {})
+		end
+		if p_Now - (s_Ride.ReportedAt or 0) > 30.0 then
+			s_Ride.ReportedAt = p_Now
+			local s_Aboard = 0
+			for _, l_Bot in ipairs(p_Alive) do if _InVehicle(l_Bot, s_Entity) then s_Aboard = s_Aboard + 1 end end
+			m_Logger:Write(string.format('squad %d/%d: armour overwatch %d m from the objective, %d/%d aboard', p_State.Team, p_State.Squad,
+				math.floor(_Flat(s_VehiclePos, p_Target)), s_Aboard, #p_Alive))
+			Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'overwatch',
+				string.format('armour overwatch, %d/%d aboard', s_Aboard, #p_Alive), s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z)
+		end
+		-- stragglers (respawned crew) walk to the vehicle and get in
+		for _, l_Bot in ipairs(p_Alive) do
+			if not _InVehicle(l_Bot) then
+				if _Flat(_Pos(l_Bot), s_VehiclePos) < 6.0 then
+					_Unfollow(p_State, l_Bot)
+					l_Bot:_EnterVehicleEntity(s_Entity, true)
+				elseif p_Now - (s_Ride.Walked[l_Bot.m_Player.id] or 0) > 8.0 then
+					s_Ride.Walked[l_Bot.m_Player.id] = p_Now
+					_Unfollow(p_State, l_Bot)
+					_Walk(l_Bot, 'mount', s_VehiclePos)
+				end
+			end
 		end
 		return true
 	end
@@ -771,6 +978,22 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		-- stuck: no progress for RIDE_STUCK once it rolled, or never rolling at all within 40 s
 		local s_Stuck = (s_Ride.Moved and p_Now - s_Ride.AnchorAt > RIDE_STUCK) or (not s_Ride.Moved and p_Now - s_Ride.RideSince > 60.0)
 		local s_Arrived = _Flat(s_VehiclePos, s_Ride.Reach) <= 8.0 or #(p_Leader._FollowWayPoints or {}) == 0
+		if s_Ride.Armour and (s_Stuck or s_Arrived) then
+			local s_Armour = p_State.Armour or { Reroutes = 0 }
+			if s_Stuck and s_Armour.Reroutes < ARMOUR_REROUTES and _Flat(s_VehiclePos, p_Target) > ARMOUR_STANDOFF * 1.5 then
+				s_Armour.Reroutes = s_Armour.Reroutes + 1
+				m_Logger:Write(string.format('squad %d/%d: armour stuck %d m from the objective, re-routing (%d)', p_State.Team, p_State.Squad,
+					math.floor(_Flat(s_VehiclePos, p_Target)), s_Armour.Reroutes))
+				s_Ride.Stage = 'reroute'
+			else
+				m_Logger:Write(string.format('squad %d/%d: armour %s, overwatching %d m from the objective', p_State.Team, p_State.Squad,
+					s_Stuck and 'stuck' or 'at its stand-off', math.floor(_Flat(s_VehiclePos, p_Target))))
+				s_Ride.Stage = 'overwatch'
+				s_Ride.OverwatchSince = p_Now
+				_RideCommand(s_Ride, p_Leader, 'wait', {})
+			end
+			return true
+		end
 		if s_Stuck or s_Arrived then
 			m_Logger:Write(string.format('squad %d/%d: %s, dismounting %d m from the objective', p_State.Team, p_State.Squad,
 				s_Stuck and 'vehicle stuck' or 'arrived', math.floor(_Flat(s_VehiclePos, p_Target))))
@@ -812,8 +1035,9 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		end
 		-- everybody out
 		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'dismount', 'dismounted', s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z)
+		local s_WasArmour = s_Ride.Armour
 		self:_ReleaseRide(p_State)
-		p_State.RideBlockedUntil = p_Now + RIDE_RETRY
+		p_State.RideBlockedUntil = p_Now + (s_WasArmour and ARMOUR_RETRY or RIDE_RETRY)
 		p_State.Phase = p_State.Objective == nil and 'idle' or (p_State.Objective.kind == 'hold' and 'hold' or 'gather')
 		p_State.GatherSince = p_Now
 		p_State.MovedAt = nil
@@ -967,7 +1191,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	s_Care = p_State.Care
 
 	-- riding: the vehicle phases own the squad (no contact drill from a seat)
-	if p_State.Ride ~= nil or p_State.Phase == 'gather' or p_State.Phase == 'move' then
+	if p_State.Ride ~= nil or p_State.Phase == 'gather' or p_State.Phase == 'move' or p_State.Armour ~= nil then
 		if self:_Vehicle(p_State, s_Leader, s_Alive, s_Target, p_Now) then return end
 	end
 
@@ -1233,5 +1457,7 @@ if g_SquadLeaderAI == nil then
 end
 
 SquadLeaderAI._IsTransportName = _IsTransportName -- for tests
+SquadLeaderAI._Standoff = _Standoff
+SquadLeaderAI.ARMOUR_STANDOFF = ARMOUR_STANDOFF
 
 return g_SquadLeaderAI
