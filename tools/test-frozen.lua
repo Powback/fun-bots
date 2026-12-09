@@ -40,7 +40,7 @@ local function bot(p_Name, p_X, p_Z, p_Points)
 	return b
 end
 local ai = setmetatable({ m_Squads = {} }, SquadLeaderAI)
-local state = { Team = 1, Squad = 1 }
+local state = { Team = 1, Squad = 1, Following = {} }
 local far = { { Position = Vec3(100, 0, 100) } }
 local frozen = bot('frozen', 10, 10, far)
 local walker = bot('walker', 10, 10, far)
@@ -73,4 +73,13 @@ assert(late._FrozenAnchor == nil and late.Killed == nil, 'near its point: no rou
 local fighter = bot('fighter', 0, 0, far); fighter._ShootPlayer = { name = 'enemy' }
 for t = 0, 60, 5 do ai:_Frozen(state, { fighter }, t) end
 assert(fighter.Killed == nil and fighter._FrozenAnchor == nil, 'shooting bots are left alone')
+-- a frozen FOLLOWER is first routed to its leader over the mesh; only a second 45 s respawns it
+local walked = {}
+g_CommanderExecutor = { RouteBot = function(_, b, t) return { { Position = t } } end, CommandBot = function(_, b, tag, pts) walked[#walked + 1] = { b.m_Player.name, tag }; b._FollowWayPoints = pts end }
+local lead = bot('lead', 300, 0, {})
+local follower = bot('follower', 0, 0, far); follower._FollowTargetPlayer = lead.m_Player
+for t = 0, 50, 5 do ai:_Frozen(state, { follower }, t, lead) end
+assert(follower.Killed == nil and #walked == 1 and walked[1][2] == 'catchup' and follower._FollowTargetPlayer == nil, 'routed to the leader first')
+for t = 55, 100, 5 do ai:_Frozen(state, { follower }, t, lead) end
+assert(follower.Killed == 'frozen', 'still frozen after the catch-up route: respawned')
 print('PASS: frozen member respawned, moving/idle/riding left alone, jitter counts as frozen')

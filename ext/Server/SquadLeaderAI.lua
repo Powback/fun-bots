@@ -1225,7 +1225,7 @@ end
 ---minutes (XP1_001, attempt 16: alive, state Moving, way-points re-issued every 8 s, never a metre), took the lead
 ---when the leader died and held the squad there. The stuck detector only watches the leader's progress to its next
 ---point; this watches every member. No metre and a half in FROZEN_SECONDS with a point pending: respawn it.
-function SquadLeaderAI:_Frozen(p_State, p_Alive, p_Now)
+function SquadLeaderAI:_Frozen(p_State, p_Alive, p_Now, p_Leader)
 	for _, l_Bot in ipairs(p_Alive) do
 		local s_Next = l_Bot._FollowWayPoints and l_Bot._FollowWayPoints[1]
 		local s_Pos = _Pos(l_Bot)
@@ -1237,6 +1237,16 @@ function SquadLeaderAI:_Frozen(p_State, p_Alive, p_Now)
 			l_Bot._FrozenAnchor = nil
 		elseif s_Anchor == nil or _Flat(s_Anchor.Pos, s_Pos) > FROZEN_MOVE then
 			l_Bot._FrozenAnchor = { Pos = Vec3(s_Pos.x, s_Pos.y, s_Pos.z), At = p_Now }
+		elseif p_Now - s_Anchor.At > FROZEN_SECONDS and l_Bot._FollowTargetPlayer ~= nil and not s_Anchor.Nudged and p_Leader ~= nil and l_Bot ~= p_Leader then
+			-- a follower standing still (8 of 10 frozen bots of attempt 18, the leader 9-237 m away): the follow
+			-- mode has no route of its own, so give it one over the mesh first; a second 45 s respawns it
+			s_Anchor.Nudged = true
+			s_Anchor.At = p_Now
+			_Unfollow(p_State, l_Bot)
+			local s_LeaderPos = _Pos(p_Leader)
+			local s_Routed = _Walk(l_Bot, 'catchup', s_LeaderPos)
+			m_Logger:Write(string.format('squad %d/%d: %s frozen following at (%.0f,%.0f,%.0f), the leader %.0f m away: %s', p_State.Team, p_State.Squad,
+				l_Bot.m_Player.name, s_Pos.x, s_Pos.y, s_Pos.z, _Flat(s_Pos, s_LeaderPos), s_Routed and 'routed to it over the mesh' or 'no route, respawning next'))
 		elseif p_Now - s_Anchor.At > FROZEN_SECONDS then
 			local s_Text = string.format('%s frozen at (%.0f,%.0f,%.0f) for %.0f s with %d way-points, the next %.0f m away (command %s, following %s): respawning',
 				l_Bot.m_Player.name, s_Pos.x, s_Pos.y, s_Pos.z, p_Now - s_Anchor.At, #l_Bot._FollowWayPoints, _Flat(s_Pos, s_Next.Position),
@@ -1272,7 +1282,7 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	-- the leader never does care tasks itself unless it is the only one; care runs beside the phase
 	self:_Care(p_State, s_Leader, s_All, s_Alive, p_Now)
 	s_Care = p_State.Care
-	self:_Frozen(p_State, s_Alive, p_Now)
+	self:_Frozen(p_State, s_Alive, p_Now, s_Leader)
 
 	-- riding: the vehicle phases own the squad (no contact drill from a seat)
 	if p_State.Ride ~= nil or p_State.Phase == 'gather' or p_State.Phase == 'move' or p_State.Armour ~= nil then
