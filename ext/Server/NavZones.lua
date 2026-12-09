@@ -109,11 +109,10 @@ function NavZones:__init()
 end
 
 function NavZones:Clear()
-	self._VehicleCheck = nil
-	self._VehicleCheckDone = nil
 	self._WallScan = nil
-	self._WalkCheck = nil
-	self._WalkCheckDone = nil
+	self._Verify = nil
+	self._VerifyDone = nil
+	self._WallScanStarted = nil
 	self._GroundDump = nil
 	self._GroundDumpDone = nil
 	---@type table<string, NavZone>
@@ -704,18 +703,20 @@ end
 ---The mesh (a zone without name and points of its own). nil without mesh.
 ---@return NavZone|nil
 ---The vehicle mesh (the bake's `vehicle` section), nil without one.
--- ─── in-engine check of the vehicle mesh ─────────────────────────────────────
--- The bake sees the shipped level; RealityMod places HESCO rows, walls and houses on top (RMLevels), other
--- vehicles park in the way, and a straightened route can cut a corner the bake's cells allowed. So once per
--- level the live engine is asked: a ray VEHICLE_RAY_HEIGHT above the ground along every segment of every
--- vehicle edge (point -> corners -> point). A hit on a STATIC body whose face is near-vertical (a wall, a
--- fence, a HESCO; not a ramp surface, not a vehicle or a soldier) removes the edge both ways. Budgeted per
--- call from the executor's pre-update pass (~8k edges in a few seconds). Measured need: every vehicle stall
--- of three runs on XP1_001 stood in front of something the mesh did not know.
-local VEHICLE_RAY_HEIGHT = 0.5 -- a kerb lip (0.2 m) passes under it, a 0.6 m ledge or sandbag line does not (a Humvee at 0.2 m/s against something 1 m rays missed)
-local VEHICLE_CHECK_PER_CALL = 120
+-- ─── in-engine verification of the baked meshes ─────────────────────────────
+-- The meshes come from the offline bake (rm-commander tools/navbake), which must see what the engine sees:
+-- the level, RealityMod's built custom level, their collision and the terrain. This VERIFIES that once per
+-- level and changes nothing: every walk and vehicle point is probed for the engine's ground and every vehicle
+-- edge is rayed for static faces; disagreements are logged with their reason and position ('nav verify ...').
+-- A non-empty report means the bake is wrong and is fixed there. Earlier versions moved points and removed
+-- edges here; that hid bake defects (a whole RealityMod layout missing from the bake's source) for weeks.
+local VEHICLE_RAY_HEIGHT = 0.5
+local VEHICLE_RAY_HEIGHTS = { 0.5, 1.5 } -- kerb height and body height (a Humvee is 1.9 m tall)
+local VEHICLE_HALF_WIDTH = 1.2 -- a vehicle's half width: the flank rays
 local VEHICLE_WALL_NORMAL_Y = 0.6
-local VEHICLE_HALF_WIDTH = 2.5 -- metres: the flank rays; a BTR is 2.9 m wide and a driver steering onto a segment swings a metre either side (1.5 still brushed base walls)
+local VERIFY_PER_CALL = 200
+local VERIFY_HEIGHT_TOLERANCE = 1.0 -- a point more than this off the engine's ground is a disagreement
+local VERIFY_REPORT_LINES = 40
 
 -- Ground truth for a base: after the edge check, every 2 m cell of these boxes is probed for the ground and
 -- rayed 2 m along +x and +z at VEHICLE_RAY_HEIGHT; the hit points are logged ('vehicle wall scan: x,z ...') and
@@ -730,40 +731,6 @@ local VEHICLE_WALL_SCAN = {
 }
 local VEHICLE_WALL_SCAN_STEP = 2.0
 local VEHICLE_WALL_SCAN_PER_CALL = 100
-
-local VEHICLE_STEP_MAX = 1.5   -- a height step between an edge's ends above this gets the low horizontal ray (a wall top; the US spawn bay sits 2 m under its exit and is driven)
-local VEHICLE_GRADE_MAX = 0.85 -- rise over run above this (40 degrees) is never driven. Was 0.6, the bake's per-cell grade: it cut the
-                               -- sunken highway's banks on XP1_001 (5 m over 9-11 m), the only way from the US side into the city.
-                               -- A retaining wall is caught by the step ray instead, whatever the grade.
-local VEHICLE_NARROW_HALF_WIDTH = 1.0 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide and brushes through; 1.6 cut the spawn bays, 1.2 the RU park's container chicane)
--- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
--- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
-local VEHICLE_CHECK_REPORT = { XP1_001 = { { 180, 320, 310, 460 }, { 20, 230, 100, 345 }, { 225, -260, 290, -180 }, { -50, 120, 5, 200 }, { -60, 15, -30, 50 } } } -- the US park; the overpass foot where every US ride stalled; the RU park
-local VEHICLE_RAY_HEIGHTS = { 0.5, 1.5 } -- every ray at kerb height and at body height: the overpass foot on XP1_001 has something ~1.5 m up that every ride met and no 0.5 m ray saw
-
----The ground under a vehicle point: the LOWEST surface within +8/-12 m of it (a point standing on a HESCO
----row or a kerb must not be lifted onto it: attempt 21 lifted 975 of them and the RU park kept 9 points),
----unless the surfaces lie more than 6 m apart (a bridge deck over a road), when the one nearest the baked
----height is taken.
----@return number|nil y
-local function _GroundUnder(p_X, p_Y, p_Z, p_Flags)
-	local s_Ok, s_Hits = pcall(function()
-		return RaycastManager:CollisionRaycast(Vec3(p_X, p_Y + 8.0, p_Z), Vec3(p_X, p_Y - 12.0, p_Z), 8, 0, p_Flags)
-	end)
-	if not s_Ok or s_Hits == nil or #s_Hits == 0 then return nil end
-	local s_Lowest, s_Highest, s_Nearest = nil, nil, nil
-	for _, l_Hit in ipairs(s_Hits) do
-		if l_Hit.position ~= nil then
-			local s_Y = l_Hit.position.y
-			if s_Lowest == nil or s_Y < s_Lowest then s_Lowest = s_Y end
-			if s_Highest == nil or s_Y > s_Highest then s_Highest = s_Y end
-			if s_Nearest == nil or math.abs(s_Y - p_Y) < math.abs(s_Nearest - p_Y) then s_Nearest = s_Y end
-		end
-	end
-	if s_Lowest == nil then return nil end
-	if s_Highest - s_Lowest > 6.0 then return s_Nearest end
-	return s_Lowest
-end
 
 local function _InBoxes(p_Boxes, p_X, p_Z)
 	for _, l_Box in ipairs(p_Boxes) do
@@ -784,112 +751,6 @@ local function _StaticWallHit(p_Hits)
 	if s_Kind:find('Dynamic') then return nil end
 	if s_Hit.normal ~= nil and math.abs(s_Hit.normal.y) >= VEHICLE_WALL_NORMAL_Y then return nil end -- a surface, not a face
 	return s_Kind, s_Hit.position
-end
-
--- ─── in-engine height check of the walk mesh ─────────────────────────────────
--- The bake's terrain has no height samples for 127 of XP1_001's 243 tiles, so around the sunken highway the
--- walk mesh crosses the embankment as if it were flat; every frozen bot of attempt 17 (13 respawns) stood on
--- that edge against a retaining wall. Once per level: a ray down through every walk point sets the point to
--- the engine's ground; an edge whose ends then differ by more than a soldier climbs is removed, told from a
--- ramp by the ground at the edge's midpoint (a ramp is half-way up there, a wall is at one end).
-local WALK_PROBE_UP, WALK_PROBE_DOWN = 8.0, 12.0
-local WALK_STEP_MAX = 1.2       -- a step higher than this needs a midpoint test
-local WALK_WALL_MAX = 3.5       -- more than this over one edge (<= 5.5 m) is never walkable
-local WALK_MID_SHARE = 0.4      -- the midpoint ground within this share of the half-step of linear = a ramp
-local WALK_CHECK_PER_CALL = 300
-
----@return boolean done
-function NavZones:_WalkHeightStep()
-	local s_Mesh = self._Mesh
-	if s_Mesh == nil or self._WalkCheckDone then return true end
-	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
-	local s_Points = s_Mesh.Points
-	if self._WalkCheck == nil then
-		self._WalkCheck = { Index = 1, Phase = 'points', Moved = 0, Probed = 0, Removed = 0, Lines = {}, Mid = {}, Since = SharedUtils:GetTime(), Edges = nil, EdgeIndex = 1 }
-	end
-	local s_Check = self._WalkCheck
-	local function ground(p_X, p_Y, p_Z)
-		local s_Ok, s_Hits = pcall(function()
-			return RaycastManager:CollisionRaycast(Vec3(p_X, p_Y + WALK_PROBE_UP, p_Z), Vec3(p_X, p_Y - WALK_PROBE_DOWN, p_Z), 1, 0, s_Flags)
-		end)
-		if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then return s_Hits[1].position.y end
-		return nil
-	end
-	local s_Budget = WALK_CHECK_PER_CALL
-	if s_Check.Phase == 'points' then
-		while s_Budget > 0 do
-			local s_P = s_Points[s_Check.Index]
-			if s_P == nil then
-				s_Check.Phase = 'edges'
-				s_Check.Edges = {}
-				for l_A = 1, #s_Points do
-					for _, l_Edge in ipairs(s_Mesh.Neighbours[l_A] or {}) do
-						if l_A < l_Edge.To and not l_Edge.Removed and l_Edge.Jumps == nil then s_Check.Edges[#s_Check.Edges + 1] = { A = l_A, B = l_Edge.To } end
-					end
-				end
-				break
-			end
-			s_Budget = s_Budget - 1
-			s_Check.Index = s_Check.Index + 1
-			local s_Y = ground(s_P.X, s_P.Y, s_P.Z)
-			if s_Y ~= nil then
-				s_Check.Probed = s_Check.Probed + 1
-				if math.abs(s_Y - s_P.Y) > 0.5 then
-					s_Check.Moved = s_Check.Moved + 1
-					s_P.Y = s_Y
-					s_P.Position = Vec3(s_P.X, s_Y, s_P.Z)
-				end
-			end
-		end
-		return false
-	end
-	while s_Budget > 0 do
-		local s_Item = s_Check.Edges[s_Check.EdgeIndex]
-		if s_Item == nil then
-			self._WalkCheckDone = true
-			if s_Check.Removed > 0 then
-				self._Topology = (self._Topology or 0) + 1
-				self._Version = (self._Version or 0) + 1
-				_ComputeParts(s_Mesh)
-			end
-			if #s_Check.Mid > 0 then m_CheckLogger:Write('walk edges removed: ' .. table.concat(s_Check.Mid, ' ')) end
-			m_CheckLogger:Write(string.format('walk mesh heights checked in-engine: %d of %d points moved to the engine ground (> 0.5 m), %d of %d edges removed as steps a soldier cannot make (%.1f s); first: %s',
-				s_Check.Moved, s_Check.Probed, s_Check.Removed, #s_Check.Edges, SharedUtils:GetTime() - s_Check.Since, table.concat(s_Check.Lines, '; ')))
-			return true
-		end
-		s_Budget = s_Budget - 1
-		s_Check.EdgeIndex = s_Check.EdgeIndex + 1
-		local s_A, s_B = s_Points[s_Item.A], s_Points[s_Item.B]
-		local s_Dy = math.abs(s_A.Y - s_B.Y)
-		local s_Flat = math.sqrt((s_A.X - s_B.X) ^ 2 + (s_A.Z - s_B.Z) ^ 2)
-		local s_Wall = false
-		if s_Dy > WALK_WALL_MAX and s_Flat <= 5.5 then
-			s_Wall = true
-		elseif s_Dy > WALK_STEP_MAX then
-			local s_MidY = ground((s_A.X + s_B.X) / 2, (s_A.Y + s_B.Y) / 2, (s_A.Z + s_B.Z) / 2)
-			if s_MidY ~= nil then
-				local s_Linear = (s_A.Y + s_B.Y) / 2
-				s_Wall = math.abs(s_MidY - s_Linear) > WALK_MID_SHARE * s_Dy / 2
-			end
-		end
-		if s_Wall then
-			s_Check.Removed = s_Check.Removed + 1
-			for _, l_Pair in ipairs({ { s_Item.A, s_Item.B }, { s_Item.B, s_Item.A } }) do
-				for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
-					if l_Edge.To == l_Pair[2] then l_Edge.Removed = true end
-				end
-			end
-			if #s_Check.Lines < 30 then
-				s_Check.Lines[#s_Check.Lines + 1] = string.format('%d-%d (%.0f,%.0f,%.0f)->(%.0f,%.0f,%.0f) %.1f m', s_Item.A, s_Item.B, s_A.X, s_A.Y, s_A.Z, s_B.X, s_B.Y, s_B.Z, s_Dy)
-			end
-			s_Check.Mid[#s_Check.Mid + 1] = string.format('%.0f,%.0f', (s_A.X + s_B.X) / 2, (s_A.Z + s_B.Z) / 2)
-			if #s_Check.Mid >= 80 then
-				m_CheckLogger:Write('walk edges removed: ' .. table.concat(s_Check.Mid, ' '))
-				s_Check.Mid = {}
-			end
-		end
-	end
-	return false
 end
 
 ---Rays a chain of segments at VEHICLE_RAY_HEIGHT: the centre line and both flanks at p_HalfWidth.
@@ -917,28 +778,6 @@ local function _EdgeHit(p_Chain, p_HalfWidth, p_Flags)
 	return nil, nil, false, s_Rays
 end
 
----A sole link too narrow on the straight line is tried with its midpoint shifted sideways, 1 to 3 m either
----way (the RU park's gate on XP1_001 opens onto a chicane of containers; every straight edge from the point
----beyond the gate passed within 1.2 m of one). The first offset that clears at p_HalfWidth becomes the edge's
----corner, so the route bends through the gap.
----@return Vec3|nil corner
-local function _BendThrough(p_Chain, p_HalfWidth, p_Flags)
-	if #p_Chain ~= 2 then return nil end
-	local s_A, s_B = p_Chain[1], p_Chain[2]
-	local s_Dx, s_Dz = s_B.x - s_A.x, s_B.z - s_A.z
-	local s_Len = math.max(0.01, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
-	local s_Nx, s_Nz = -s_Dz / s_Len, s_Dx / s_Len
-	for _, l_Offset in ipairs({ 0.5, -0.5, 1.0, -1.0, 1.5, -1.5, 2.0, -2.0, 2.5, -2.5, 3.0, -3.0, 4.0, -4.0 }) do
-		local s_Mid = Vec3((s_A.x + s_B.x) / 2 + s_Nx * l_Offset, (s_A.y + s_B.y) / 2, (s_A.z + s_B.z) / 2 + s_Nz * l_Offset)
-		local s_Kind = _EdgeHit({ s_A, s_Mid, s_B }, p_HalfWidth, p_Flags)
-		if s_Kind == nil then return s_Mid end
-	end
-	return nil
-end
-
----One budgeted step of the check; call it every pre-update until it reports done (then it is a no-op).
----The walk mesh height check runs first, then the vehicle edge check, then the wall scan.
----@return boolean done
 -- ─── ground truth for the bake (Registry.BOT.NAV_GROUND_DUMP) ─────────────────
 local GROUND_DUMP_STEP = 4.0
 local GROUND_DUMP_PER_CALL = 200
@@ -1114,297 +953,120 @@ function NavZones:_GroundOwners(p_Points)
 	end
 end
 
+---One budgeted step of the verification; true when done.
+function NavZones:_VerifyStep()
+	if self._VerifyDone then return true end
+	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
+	local s_V = self._Verify
+	if s_V == nil then
+		s_V = { Stage = 'walk', Index = 1, Since = SharedUtils:GetTime(), Off = { walk = 0, vehicle = 0 }, Probed = { walk = 0, vehicle = 0 },
+			Worst = { walk = {}, vehicle = {} }, Blocked = 0, Edges = nil, Kinds = {}, Dump = {} }
+		self._Verify = s_V
+	end
+	local s_Budget = VERIFY_PER_CALL
+	while s_Budget > 0 do
+		if s_V.Stage == 'walk' or s_V.Stage == 'vehicle' then
+			local s_Mesh = s_V.Stage == 'walk' and self._Mesh or self._VehicleMesh
+			local s_P = s_Mesh and s_Mesh.Points[s_V.Index] or nil
+			if s_P == nil then
+				s_V.Stage = s_V.Stage == 'walk' and 'vehicle' or 'edges'
+				s_V.Index = 1
+			else
+				s_Budget = s_Budget - 1
+				s_V.Index = s_V.Index + 1
+				-- floating: the ground under the point (from just above it) lies more than the tolerance below;
+				-- buried: from 10 m above, the first surface is TERRAIN more than the tolerance above the point (a
+				-- roof over an indoor point is not terrain). The US park's mesh on XP1_001 was baked 7 m under its pad.
+				local s_Dy = nil
+				local s_Ok, s_Hits = pcall(function()
+					return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + 0.5, s_P.Z), Vec3(s_P.X, s_P.Y - 10.0, s_P.Z), 1, 0, s_Flags)
+				end)
+				if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then s_Dy = s_Hits[1].position.y - s_P.Y end
+				local s_OkUp, s_Above = pcall(function()
+					return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + 10.0, s_P.Z), Vec3(s_P.X, s_P.Y + 0.5, s_P.Z), 1, 0, s_Flags)
+				end)
+				local s_IsTerrain = s_OkUp and s_Above ~= nil and #s_Above > 0 and s_Above[1].position ~= nil
+					and (s_Above[1].rigidBody == nil or select(2, pcall(function() return s_Above[1].rigidBody.typeInfo.name:find('Terrain') ~= nil end)) == true)
+				if s_IsTerrain then
+					s_Dy = s_Above[1].position.y - s_P.Y
+				end
+				if s_Dy ~= nil then
+					local s_Stage = s_V.Stage
+					s_V.Probed[s_Stage] = s_V.Probed[s_Stage] + 1
+					if math.abs(s_Dy) > VERIFY_HEIGHT_TOLERANCE then
+						s_V.Off[s_Stage] = s_V.Off[s_Stage] + 1
+						local s_W = s_V.Worst[s_Stage]
+						if #s_W < VERIFY_REPORT_LINES then s_W[#s_W + 1] = string.format('(%.0f,%.0f,%.0f)%+.1f', s_P.X, s_P.Y, s_P.Z, s_Dy) end
+					end
+				end
+			end
+		elseif s_V.Stage == 'edges' then
+			local s_Mesh = self._VehicleMesh
+			if s_V.Edges == nil then
+				s_V.Edges = {}
+				for l_A = 1, s_Mesh and #s_Mesh.Points or 0 do
+					for _, l_Edge in ipairs(s_Mesh.Neighbours[l_A] or {}) do
+						if l_A < l_Edge.To then s_V.Edges[#s_V.Edges + 1] = { A = l_A, B = l_Edge.To, Edge = l_Edge } end
+					end
+				end
+			end
+			local s_Item = s_V.Edges[s_V.Index]
+			if s_Item == nil then
+				s_V.Stage = 'report'
+			else
+				s_V.Index = s_V.Index + 1
+				local s_A, s_B = s_Mesh.Points[s_Item.A], s_Mesh.Points[s_Item.B]
+				local s_Chain = { Vec3(s_A.X, s_A.Y, s_A.Z) }
+				for _, l_Corner in ipairs(s_Item.Edge.Corners or {}) do s_Chain[#s_Chain + 1] = l_Corner end
+				s_Chain[#s_Chain + 1] = Vec3(s_B.X, s_B.Y, s_B.Z)
+				local s_Kind, s_Where, s_Centre, s_Rays = _EdgeHit(s_Chain, VEHICLE_HALF_WIDTH, s_Flags)
+				s_Budget = s_Budget - math.max(1, s_Rays)
+				if s_Kind ~= nil then
+					s_V.Blocked = s_V.Blocked + 1
+					s_V.Kinds[s_Kind] = (s_V.Kinds[s_Kind] or 0) + 1
+					s_V.Dump[#s_V.Dump + 1] = string.format('%.0f,%.0f,%s%s%.1f', (s_A.X + s_B.X) / 2, (s_A.Z + s_B.Z) / 2,
+						s_Kind:sub(1, 1), s_Centre and 'c' or 'f', s_Where and (s_Where.y - s_A.Y) or 0)
+				end
+			end
+		else
+			for _, l_Stage in ipairs({ 'walk', 'vehicle' }) do
+				m_CheckLogger:Write(string.format('nav verify %s heights: %d of %d points more than %.1f m off the engine ground; first: %s', l_Stage,
+					s_V.Off[l_Stage], s_V.Probed[l_Stage], VERIFY_HEIGHT_TOLERANCE, table.concat(s_V.Worst[l_Stage], ' ')))
+			end
+			local s_KindList = {}
+			for l_Kind, l_Count in pairs(s_V.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
+			table.sort(s_KindList)
+			m_CheckLogger:Write(string.format('nav verify vehicle edges: %d of %d meet a static face within %.1f m of the line at 0.5 or 1.5 m (%s), %.1f s',
+				s_V.Blocked, s_V.Edges and #s_V.Edges or 0, VEHICLE_HALF_WIDTH, table.concat(s_KindList, ', '), SharedUtils:GetTime() - s_V.Since))
+			for l_First = 1, #s_V.Dump, 80 do
+				m_CheckLogger:Write('nav verify blocked edges: ' .. table.concat(s_V.Dump, ' ', l_First, math.min(#s_V.Dump, l_First + 79)))
+			end
+			self._VerifyDone = true
+			return true
+		end
+	end
+	return false
+end
+
+---Called every pre-update until it reports done: the ground dump and wall scan when NAV_GROUND_DUMP is on,
+---then the verification. Nothing here changes a mesh.
 function NavZones:VehicleCheckStep()
-	if Registry ~= nil and Registry.BOT.NAV_GROUND_DUMP and not self._GroundDumpDone then
+	local s_Dump = Registry ~= nil and Registry.BOT.NAV_GROUND_DUMP
+	if s_Dump and not self._GroundDumpDone then
 		self:_GroundDumpStep()
 		return false
 	end
-	if self._Mesh ~= nil and not self._WalkCheckDone then
-		self:_WalkHeightStep()
-		return false
-	end
-	local s_Mesh = self._VehicleMesh
-	if s_Mesh == nil then return true end
-	if self._VehicleCheckDone then return self:_WallScanStep() end
-	if self._VehicleCheck == nil then
-		local s_List = {}
-		for l_A = 1, #s_Mesh.Points do
-			for _, l_Edge in ipairs(s_Mesh.Neighbours[l_A] or {}) do
-				if l_A < l_Edge.To then s_List[#s_List + 1] = { A = l_A, B = l_Edge.To, Edge = l_Edge } end
-			end
-		end
-		self._VehicleCheck = { Index = 1, Edges = s_List, Blocked = 0, Segments = 0, Since = SharedUtils:GetTime(), Kinds = {}, Heights = {} }
+	if not self:_VerifyStep() then return false end
+	if s_Dump and self._WallScan == nil and not self._WallScanStarted then
+		self._WallScanStarted = true
 		local s_LevelOk, s_Level = pcall(function() return SharedUtils:GetLevelName() or '' end)
-		for l_Name, l_Boxes in pairs(VEHICLE_CHECK_REPORT) do
-			if s_LevelOk and s_Level:find(l_Name, 1, true) then self._VehicleCheck.Report = l_Boxes end
+		for l_Name, l_Boxes in pairs(VEHICLE_WALL_SCAN) do
+			if s_LevelOk and s_Level:find(l_Name, 1, true) then
+				self._WallScan = { Boxes = l_Boxes, Box = 1, I = 0, J = 0, Hits = {}, Count = 0, Cells = 0, Since = SharedUtils:GetTime() }
+			end
 		end
 	end
-	local s_Check = self._VehicleCheck
-	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
-	local s_Points = s_Mesh.Points
-	local s_Budget = VEHICLE_CHECK_PER_CALL
-	-- First the heights: the bake's floor at the US main of XP1_001 lies 7 m under the ground the vehicles
-	-- drive on (terrain tiles without height samples), so rays 0.5 m above the mesh ran underground and
-	-- every wall of the vehicle park went unseen for three rounds. Every point and every corner is moved to
-	-- the engine ground (+8/-12 m) before the first edge ray.
-	if not s_Check.HeightsDone then
-		s_Check.HeightIndex = s_Check.HeightIndex or 1
-		s_Check.Snapped = s_Check.Snapped or 0
-		while s_Budget > 0 do
-			local s_P = s_Points[s_Check.HeightIndex]
-			if s_P == nil then
-				-- The engine answers one surface per ray, so a point standing on a roof, a HESCO or a wall was
-				-- lifted onto it (attempt 22: a point 6 m above every neighbour, 966 'wall top' steps). A point
-				-- more than 1.5 m above the median of its neighbours is pulled down to that median; the rays
-				-- at 0.5 m then meet the object's side and judge the edges.
-				local s_Lowered = 0
-				local s_New = {}
-				for l_Index = 1, #s_Points do
-					local s_Heights = {}
-					for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Index] or {}) do s_Heights[#s_Heights + 1] = s_Points[l_Edge.To].Y end
-					if #s_Heights >= 2 then
-						table.sort(s_Heights)
-						local s_Median = s_Heights[math.ceil(#s_Heights / 2)]
-						if s_Points[l_Index].Y - s_Median > 1.5 then s_New[l_Index] = s_Median end
-					end
-				end
-				for l_Index, l_Y in pairs(s_New) do
-					s_Lowered = s_Lowered + 1
-					s_Points[l_Index].Y = l_Y
-					s_Points[l_Index].Position = Vec3(s_Points[l_Index].X, l_Y, s_Points[l_Index].Z)
-				end
-				-- the corners follow their endpoints (probing each made kerb noise into steps), by distance along the
-				-- chain: by index, a short segment took half the drop and a 0.7 bank read as a grade over 0.85
-				for _, l_Item in ipairs(s_Check.Edges) do
-					local s_Corners = l_Item.Edge.Corners or {}
-					if #s_Corners > 0 then
-						local s_A, s_B = s_Points[l_Item.A], s_Points[l_Item.B]
-						local s_Along, s_Total, s_Px, s_Pz = {}, 0.0, s_A.X, s_A.Z
-						for l_Index, l_Corner in ipairs(s_Corners) do
-							s_Total = s_Total + math.sqrt((l_Corner.x - s_Px) ^ 2 + (l_Corner.z - s_Pz) ^ 2)
-							s_Along[l_Index] = s_Total
-							s_Px, s_Pz = l_Corner.x, l_Corner.z
-						end
-						s_Total = s_Total + math.sqrt((s_B.X - s_Px) ^ 2 + (s_B.Z - s_Pz) ^ 2)
-						for l_Index, l_Corner in ipairs(s_Corners) do
-							l_Corner.y = s_A.Y + (s_B.Y - s_A.Y) * s_Along[l_Index] / math.max(0.01, s_Total)
-						end
-					end
-				end
-				s_Check.HeightsDone = true
-				m_CheckLogger:Write(string.format('vehicle mesh heights: %d of %d points moved to the engine ground (> 0.5 m), %d of them pulled down to their neighbours (on an object), before the edge check', s_Check.Snapped, #s_Points, s_Lowered))
-				break
-			end
-			s_Budget = s_Budget - 1
-			s_Check.HeightIndex = s_Check.HeightIndex + 1
-			local s_Y = _GroundUnder(s_P.X, s_P.Y, s_P.Z, s_Flags)
-			if s_Y ~= nil and math.abs(s_Y - s_P.Y) > 0.5 then
-				s_Check.Snapped = s_Check.Snapped + 1
-				s_P.Y = s_Y
-				s_P.Position = Vec3(s_P.X, s_P.Y, s_P.Z)
-			end
-		end
-		return false
-	end
-	while s_Budget > 0 do
-		local s_Item = s_Check.Edges[s_Check.Index]
-		if s_Item == nil then
-			self._VehicleCheckDone = true
-			_ComputeParts(s_Mesh)
-			-- An edge only a flank ray hit is narrow, not blocked. Where it was the only link between two parts
-			-- (a base gate, a bridge mouth) it comes back: narrow beats unreachable (US main lost every route
-			-- to the city at 2.5 m flanks; the T-90 crew that reached its stand-off had passed such a gate).
-			-- ...but only if the vehicle fits: the flank rays run again at VEHICLE_NARROW_HALF_WIDTH (the US park on
-			-- XP1_001 had every exit restored this way and the vehicles drove into the wall ends for two rounds)
-			local s_Restored, s_TooNarrow, s_Bent = 0, 0, 0
-			for _, l_Item in ipairs(s_Check.FlankOnly or {}) do
-				if s_Mesh.Part[l_Item.A] ~= s_Mesh.Part[l_Item.B] then
-					local s_Kind2, s_Where2 = 'blocked', nil
-					if l_Item.FlankOnly then s_Kind2, s_Where2 = _EdgeHit(l_Item.Chain, VEHICLE_NARROW_HALF_WIDTH, s_Flags) end
-					local s_Corner = nil
-					if s_Kind2 ~= nil then
-						s_Corner = _BendThrough(l_Item.Chain, VEHICLE_NARROW_HALF_WIDTH, s_Flags)
-						if s_Corner ~= nil then
-							s_Kind2 = nil
-							s_Bent = (s_Bent or 0) + 1
-							for _, l_Pair in ipairs({ { l_Item.A, l_Item.B }, { l_Item.B, l_Item.A } }) do
-								for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
-									if l_Edge.To == l_Pair[2] then l_Edge.Corners = { s_Corner } end
-								end
-							end
-						end
-					end
-					if s_Kind2 ~= nil then
-						s_TooNarrow = s_TooNarrow + 1
-						if s_Check.Report ~= nil then
-							local s_P, s_Q = s_Points[l_Item.A], s_Points[l_Item.B]
-							local s_Mx, s_Mz = (s_P.X + s_Q.X) / 2, (s_P.Z + s_Q.Z) / 2
-							if _InBoxes(s_Check.Report, s_Mx, s_Mz) then
-								m_CheckLogger:Write(string.format('vehicle edge %d-%d (%.0f,%.0f)->(%.0f,%.0f) the only link between parts but too narrow: %s at (%.1f,%.1f,%.1f) within %.1f m',
-									l_Item.A, l_Item.B, s_P.X, s_P.Z, s_Q.X, s_Q.Z, s_Kind2, s_Where2 and s_Where2.x or 0, s_Where2 and s_Where2.y or 0, s_Where2 and s_Where2.z or 0, VEHICLE_NARROW_HALF_WIDTH))
-							end
-						end
-					else
-						for _, l_Pair in ipairs({ { l_Item.A, l_Item.B }, { l_Item.B, l_Item.A } }) do
-							for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
-								if l_Edge.To == l_Pair[2] then l_Edge.Removed = false; l_Edge.Narrow = true end
-							end
-						end
-						s_Restored = s_Restored + 1
-						_ComputeParts(s_Mesh)
-					end
-				end
-			end
-			s_Check.Restored = s_Restored
-			s_Check.TooNarrow = s_TooNarrow
-			s_Check.Bent = s_Bent
-			-- ground truth for the heights: a ray down through every vehicle point; the mesh height is the bake's
-			-- floor, the hit is the engine's. Where they differ by more than 1.5 m the bake saw other ground (XP1_001
-			-- US main: vehicles stood 5 m above the mesh, the bake's terrain tiles there carry no height samples).
-			local s_Off, s_Worst, s_Probed = 0, {}, 0
-			for l_Index = 1, #s_Points do
-				local s_P = s_Points[l_Index]
-				local s_Ok2, s_Hits2 = pcall(function()
-					-- from 3 m up (not 25: that found every roof over a point under cover) to 6 m down
-					return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + 3.0, s_P.Z), Vec3(s_P.X, s_P.Y - 6.0, s_P.Z), 1, 0, s_Flags)
-				end)
-				if s_Ok2 and s_Hits2 ~= nil and #s_Hits2 > 0 and s_Hits2[1].position ~= nil then
-					s_Probed = s_Probed + 1
-					local s_Dy = s_Hits2[1].position.y - s_P.Y
-					if math.abs(s_Dy) > 1.5 then
-						s_Off = s_Off + 1
-						local s_KindOk, s_Kind2 = pcall(function() return s_Hits2[1].rigidBody and s_Hits2[1].rigidBody.typeInfo.name or 'terrain' end)
-						s_Worst[#s_Worst + 1] = { Dy = s_Dy, Index = l_Index, Kind = s_KindOk and s_Kind2 or '?' }
-					end
-				end
-			end
-			table.sort(s_Worst, function(p_A, p_B) return math.abs(p_A.Dy) > math.abs(p_B.Dy) end)
-			local s_Lines = {}
-			for l_Index = 1, math.min(40, #s_Worst) do
-				local s_W = s_Worst[l_Index]; local s_P = s_Points[s_W.Index]
-				s_Lines[#s_Lines + 1] = string.format('%d(%.0f,%.0f,%.0f)%+.1f %s', s_W.Index, s_P.X, s_P.Y, s_P.Z, s_W.Dy, s_W.Kind)
-			end
-			m_CheckLogger:Write(string.format('vehicle mesh heights vs engine ground: %d of %d points off by > 1.5 m; worst: %s', s_Off, s_Probed, table.concat(s_Lines, '; ')))
-			local s_KindList, s_HeightList = {}, {}
-			for l_Kind, l_Count in pairs(s_Check.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
-			for l_Band, l_Count in pairs(s_Check.Heights) do s_HeightList[#s_HeightList + 1] = l_Band .. ' ' .. l_Count end
-			table.sort(s_KindList); table.sort(s_HeightList)
-			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces, %d narrow ones restored as the only link between parts (%d of them bent through a gap), %d such links too narrow at %.1f m (%d ray segments, %.1f s); by body: %s; hit height above the ray start: %s',
-				s_Check.Blocked, #s_Check.Edges, s_Check.Restored or 0, s_Check.Bent or 0, s_Check.TooNarrow or 0, VEHICLE_NARROW_HALF_WIDTH, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since, table.concat(s_KindList, ', '), table.concat(s_HeightList, ', ')))
-			-- the removed edges by midpoint (x,z), 80 per line: the only record of the mesh the bots route on
-			-- (rendered over the minimap by tools/vehicle-mesh-render.py; the offline bake has 2830 edges more)
-			local s_Mid, s_Seen = {}, {}
-			for l_Index = 1, #s_Points do
-				for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Index] or {}) do
-					local s_Key = l_Index < l_Edge.To and (l_Index .. '-' .. l_Edge.To) or (l_Edge.To .. '-' .. l_Index)
-					if l_Edge.Removed and not s_Seen[s_Key] then
-						s_Seen[s_Key] = true
-						local s_P, s_Q = s_Points[l_Index], s_Points[l_Edge.To]
-						s_Mid[#s_Mid + 1] = string.format('%.0f,%.0f,%s', (s_P.X + s_Q.X) / 2, (s_P.Z + s_Q.Z) / 2, l_Edge.Why or '?')
-						if #s_Mid >= 80 then
-							m_CheckLogger:Write('vehicle edges removed: ' .. table.concat(s_Mid, ' '))
-							s_Mid = {}
-						end
-					end
-				end
-			end
-			if #s_Mid > 0 then m_CheckLogger:Write('vehicle edges removed: ' .. table.concat(s_Mid, ' ')) end
-			-- the wall scan of the bases follows (budgeted as well)
-			local s_LevelOk, s_Level = pcall(function() return SharedUtils:GetLevelName() or '' end)
-			for l_Name, l_Boxes in pairs(VEHICLE_WALL_SCAN) do
-				if s_LevelOk and s_Level:find(l_Name, 1, true) then
-					self._WallScan = { Boxes = l_Boxes, Box = 1, I = 0, J = 0, Hits = {}, Count = 0, Cells = 0, Since = SharedUtils:GetTime() }
-				end
-			end
-			return self._WallScan == nil
-		end
-		local s_A, s_B = s_Points[s_Item.A], s_Points[s_Item.B]
-		local s_Chain = { Vec3(s_A.X, s_A.Y, s_A.Z) }
-		for _, l_Corner in ipairs(s_Item.Edge.Corners or {}) do s_Chain[#s_Chain + 1] = l_Corner end
-		s_Chain[#s_Chain + 1] = Vec3(s_B.X, s_B.Y, s_B.Z)
-		s_Item.Chain = s_Chain
-		-- The heights first: the snap takes the first surface from above, so a point on a wall top or a
-		-- container roof sits metres above its neighbours and the sloped rays to it clear the wall face
-		-- (XP1_001: every US ride of attempt 20 chased a point 3 m up on the park's south wall). A step above
-		-- VEHICLE_STEP_MAX with the midpoint ground at one end is a wall; a grade above VEHICLE_GRADE_MAX is never driven.
-		local s_Kind, s_Where, s_CentreHit, s_Rays = nil, nil, false, 0
-		for l_Index = 1, #s_Chain - 1 do
-			local s_P, s_Q = s_Chain[l_Index], s_Chain[l_Index + 1]
-			local s_Dy = math.abs(s_P.y - s_Q.y)
-			local s_Flat = math.sqrt((s_P.x - s_Q.x) ^ 2 + (s_P.z - s_Q.z) ^ 2)
-			-- segments under 3 m (a corner on a kerb) turn height noise into a grade: judged over 3 m at least
-			if s_Dy / math.max(3.0, s_Flat) > VEHICLE_GRADE_MAX then
-				s_Kind, s_Where = 'step (grade)', Vec3((s_P.x + s_Q.x) / 2, math.max(s_P.y, s_Q.y), (s_P.z + s_Q.z) / 2)
-			end
-			if s_Kind == nil and s_Dy > VEHICLE_STEP_MAX and s_Flat >= 3.0 then
-				-- a horizontal ray at the lower end's height along the segment: it meets a step's face (a wall
-				-- top, a kerb over 0.8 m) and passes over a ramp's surface (|normal.y| >= 0.6 is no face). A
-				-- midpoint probe cannot do this: the engine answers one surface per ray and lands on the
-				-- overpass deck above a ramp (attempt 23: 786 ramps read as wall tops).
-				s_Rays = s_Rays + 1
-				local s_Low, s_High = s_P, s_Q
-				if s_Q.y < s_P.y then s_Low, s_High = s_Q, s_P end
-				local s_Ok, s_Hits = pcall(function()
-					return RaycastManager:CollisionRaycast(Vec3(s_Low.x, s_Low.y + VEHICLE_RAY_HEIGHT, s_Low.z), Vec3(s_High.x, s_Low.y + VEHICLE_RAY_HEIGHT, s_High.z), 1, 0, s_Flags)
-				end)
-				if s_Ok then
-					local s_K, s_W = _StaticWallHit(s_Hits)
-					if s_K ~= nil then s_Kind, s_Where = 'step (' .. tostring(s_K) .. ')', s_W end
-				end
-			end
-			if s_Kind ~= nil then break end
-		end
-		if s_Kind == nil then
-			s_Kind, s_Where, s_CentreHit, s_Rays = _EdgeHit(s_Chain, VEHICLE_HALF_WIDTH, s_Flags)
-			s_CentreHit = s_CentreHit
-		else
-			s_CentreHit = true -- a step is no narrow link: never restored
-		end
-		s_Check.Segments = s_Check.Segments + s_Rays
-		s_Budget = s_Budget - math.max(1, s_Rays)
-		if s_Kind ~= nil and s_Check.Report ~= nil then
-			local s_Mx, s_Mz = (s_A.X + s_B.X) / 2, (s_A.Z + s_B.Z) / 2
-			if _InBoxes(s_Check.Report, s_Mx, s_Mz) then
-				m_CheckLogger:Write(string.format('vehicle edge %d-%d (%.0f,%.0f,%.0f)->(%.0f,%.0f,%.0f) blocked by %s at (%.1f,%.1f,%.1f) on the %s ray', s_Item.A, s_Item.B,
-					s_A.X, s_A.Y, s_A.Z, s_B.X, s_B.Y, s_B.Z, s_Kind, s_Where and s_Where.x or 0, s_Where and s_Where.y or 0, s_Where and s_Where.z or 0, s_CentreHit and 'centre' or 'flank'))
-			end
-		end
-		if s_Kind ~= nil then
-			s_Check.Blocked = s_Check.Blocked + 1
-			s_Check.Kinds[s_Kind] = (s_Check.Kinds[s_Kind] or 0) + 1
-			-- every blocked edge but a step is a restore candidate: flank-only ones by a re-ray at the narrow
-			-- width, centre-blocked ones by a bend through a gap beside the line (a container chicane)
-			if not s_Kind:find('^step') then
-				s_Item.FlankOnly = not s_CentreHit
-				s_Check.FlankOnly = s_Check.FlankOnly or {}
-				s_Check.FlankOnly[#s_Check.FlankOnly + 1] = s_Item
-			end
-			if s_Where ~= nil then
-				-- how far above the segment's own ground the face was hit: a kerb reads < 0.5 m, a wall > 1 m
-				local s_Dy = s_Where.y - (s_Chain[1].y + VEHICLE_RAY_HEIGHT)
-				local s_Band = s_Dy < -0.5 and 'below' or (s_Dy < 0.5 and 'level' or (s_Dy < 1.5 and '+0.5..1.5' or 'above'))
-				s_Check.Heights[s_Band] = (s_Check.Heights[s_Band] or 0) + 1
-			end
-			-- the reason, one code per removed edge, rides along in the 'vehicle edges removed' dump:
-			-- kind (S static, B breakable, G group, T terrain, P step, R grade), ray (c centre, f flank), hit height
-			-- above the ray start in decimetres. Cuts outside the report boxes were unexplained (attempt 29: the
-			-- whole sunken highway, the city and the centre left in fragments of 7-135 points)
-			local s_Code = (s_Kind:find('grade') and 'R') or (s_Kind:find('^step') and 'P') or (s_Kind:find('Breakable') and 'B')
-				or (s_Kind:find('Group') and 'G') or (s_Kind:find('Terrain') and 'T') or 'S'
-			s_Code = s_Code .. (s_CentreHit and 'c' or 'f') .. (s_Where ~= nil and string.format('%d', math.floor((s_Where.y - (s_Chain[1].y + VEHICLE_RAY_HEIGHT)) * 10 + 0.5)) or '')
-			for _, l_Pair in ipairs({ { s_Item.A, s_Item.B }, { s_Item.B, s_Item.A } }) do
-				for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
-					if l_Edge.To == l_Pair[2] then l_Edge.Removed = true; l_Edge.Why = s_Code end
-				end
-			end
-			if s_Check.Blocked <= 40 then
-				m_CheckLogger:Write(string.format('vehicle edge %d-%d blocked in-engine by %s at (%.0f,%.0f,%.0f)', s_Item.A, s_Item.B, s_Kind,
-					s_Where and s_Where.x or 0, s_Where and s_Where.y or 0, s_Where and s_Where.z or 0))
-			end
-		end
-		s_Check.Index = s_Check.Index + 1
-	end
-	return false
+	return self:_WallScanStep()
 end
 
 ---One budgeted step of the wall scan (see VEHICLE_WALL_SCAN); true when there is nothing (left) to scan.
