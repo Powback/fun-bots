@@ -488,6 +488,8 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 				p_Bot._RemoteReverseUntil = s_Now + REMOTE_DRIVE_REVERSE_MAX
 				-- backing up to get the point ahead (steer), or straight back from an obstacle ahead (full time)
 				p_Bot._RemoteReverseSteer = s_Dot < REMOTE_DRIVE_REVERSE_DONE_DOT
+				-- alternate the side the nose swings to on repeated attempts (a bay wall on one side)
+				p_Bot._RemoteReverseTurn = -(p_Bot._RemoteReverseTurn or -1)
 				p_Bot._RemoteStallSince = nil
 				p_Bot._RemoteReversals = (p_Bot._RemoteReversals or 0) + 1
 			end
@@ -728,6 +730,9 @@ function VehicleMovement:UpdateTargetMovementVehicle(p_Bot, p_DeltaTime)
 				local s_Delta = s_Yaw - s_Current
 				while s_Delta > math.pi do s_Delta = s_Delta - 2 * math.pi end
 				while s_Delta < -math.pi do s_Delta = s_Delta + 2 * math.pi end
+				-- straight behind: a mirrored delta of pi steers straight and the vehicle backs the whole route
+				-- (BTR crews drove 150 m in reverse); turn hard to one side so the nose comes round
+				if math.abs(s_Delta) > 2.6 then s_Delta = (p_Bot._RemoteReverseTurn or 1) * 1.2 end
 				s_Yaw = s_Current - s_Delta
 			end
 		end
