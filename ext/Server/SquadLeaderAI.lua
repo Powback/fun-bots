@@ -995,9 +995,10 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 					local s_Hit = 'no hit'
 					local s_From = Vec3(s_VehiclePos.x, s_VehiclePos.y + 1.0, s_VehiclePos.z)
 					local s_To = Vec3(s_Next.x, s_Next.y + 1.0, s_Next.z)
-					local s_Ray = RaycastManager:Raycast(s_From, s_To, RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll | RayCastFlags.CheckDetailMesh)
-					if s_Ray ~= nil and s_Ray.rigidBody ~= nil then
-						s_Hit = string.format('hit %.0f m out at (%.0f,%.0f,%.0f)', s_Ray.position:Distance(s_From), s_Ray.position.x, s_Ray.position.y, s_Ray.position.z)
+					local s_Rays = RaycastManager:CollisionRaycast(s_From, s_To, 1, 0,
+						RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll | RayCastFlags.CheckDetailMesh)
+					if s_Rays ~= nil and #s_Rays > 0 and s_Rays[1].position ~= nil then
+						s_Hit = string.format('hit %.0f m out at (%.0f,%.0f,%.0f)', s_Rays[1].position:Distance(s_From), s_Rays[1].position.x, s_Rays[1].position.y, s_Rays[1].position.z)
 					end
 					s_Geometry = string.format(' at (%.0f,%.0f,%.0f) next (%.0f,%.0f,%.0f) %.0f m dot %.2f %s', s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z,
 						s_Next.x, s_Next.y, s_Next.z, s_Len, s_Dot, s_Hit)
