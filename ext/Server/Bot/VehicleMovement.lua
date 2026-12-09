@@ -459,6 +459,12 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	p_Bot._TargetPoint = s_Points[1]
 	p_Bot._NextTargetPoint = s_Points[2]
 	p_Bot.m_ActiveSpeedValue = s_Points[1].SpeedMode
+	-- A bot that has only ever been remote-commanded since its spawn is still in Standstill (Bot:ResetVars), and
+	-- UpdateSpeedOfMovementVehicle gives Standstill no throttle at all: the vehicle faced its point at 0.0 m/s
+	-- with the throttle "requested" (measured on every stall of two runs). Driving a remote route is Paths.
+	if p_Bot.m_ActiveMoveMode == BotMoveModes.Standstill then
+		p_Bot.m_ActiveMoveMode = BotMoveModes.Paths
+	end
 	-- A wheeled vehicle standing with the point far off its nose cannot turn on the spot (a Humvee crept at
 	-- 0.1 m/s for a minute, steering locked): back up and swing round until the point is in the front half.
 	-- The same when it stands against something with the throttle on (the raycast showed a hit 1 m ahead

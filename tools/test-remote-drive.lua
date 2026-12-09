@@ -13,7 +13,8 @@ Events = { Subscribe = function() end, Dispatch = function() end }
 Hooks = { Install = function() end }
 NetEvents = Events
 BotMoveSpeeds = { NoMovement = 0, VerySlowProne = 1, SlowCrouch = 2, Normal = 3, Sprint = 4, Backwards = -1 }
-BotMoveModes, BotActionFlags, VehicleTypes, VehicleTerrains, VehicleAttackModes = {}, {}, {}, {}, {}
+BotMoveModes = { Standstill = 0, Paths = 2, Mimic = 3, Mirror = 4, ReviveC4 = 5 }
+BotActionFlags, VehicleTypes, VehicleTerrains, VehicleAttackModes = {}, {}, {}, {}
 EntryInputActionEnum, CharacterPoseType, Config, Registry, Debug = {}, {}, {}, { BOT = {}, VEHICLES = {}, COMMON = {} }, { Vars = {}, Server = { BOT = false } }
 Vec3 = function(x, y, z) return { x = x, y = y, z = z } end
 local NOW = 100.0
@@ -30,13 +31,14 @@ local vm = setmetatable({}, VehicleMovement)
 local function pt(x, z) return { Position = Vec3(x, 0, z), SpeedMode = BotMoveSpeeds.Normal } end
 local function bot(points, forward)
 	return { m_Player = { controlledControllable = { transform = { trans = Vec3(0, 0, 0), forward = forward or Vec3(0, 0, 1) } } },
-		_FollowWayPoints = points, _RemoteWalk = {} }
+		_FollowWayPoints = points, _RemoteWalk = {}, m_ActiveMoveMode = BotMoveModes.Standstill }
 end
 
 -- 1. a point within reach is passed, the next becomes the target
 local b = bot({ pt(0, 2), pt(0, 30), pt(0, 60) })
 vm:_UpdateRemoteDrive(b)
 assert(#b._FollowWayPoints == 2 and b._TargetPoint.Position.z == 30 and b.m_ActiveSpeedValue == BotMoveSpeeds.Normal)
+assert(b.m_ActiveMoveMode == BotMoveModes.Paths, 'a remote-driven bot leaves Standstill, else it gets no throttle')
 
 -- 2. a near first point 74 degrees off the nose with the next one ahead: skipped
 b = bot({ pt(4.8, 1.4), pt(5, 40), pt(5, 80) }) -- 5 m away, dot 0.28; next: dot ~1
