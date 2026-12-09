@@ -710,6 +710,7 @@ end
 local VEHICLE_RAY_HEIGHT = 0.5 -- a kerb lip (0.2 m) passes under it, a 0.6 m ledge or sandbag line does not (a Humvee at 0.2 m/s against something 1 m rays missed)
 local VEHICLE_CHECK_PER_CALL = 120
 local VEHICLE_WALL_NORMAL_Y = 0.6
+local VEHICLE_HALF_WIDTH = 1.5 -- metres: the flank rays (a Humvee is 2.2 m wide, a BTR 2.9 m)
 
 local function _StaticWallHit(p_Hits)
 	if p_Hits == nil or #p_Hits == 0 then return nil end
@@ -786,15 +787,24 @@ function NavZones:VehicleCheckStep()
 		s_Chain[#s_Chain + 1] = Vec3(s_B.X, s_B.Y, s_B.Z)
 		local s_Kind, s_Where = nil, nil
 		for l_Index = 1, #s_Chain - 1 do
-			local s_From = Vec3(s_Chain[l_Index].x, s_Chain[l_Index].y + VEHICLE_RAY_HEIGHT, s_Chain[l_Index].z)
-			local s_To = Vec3(s_Chain[l_Index + 1].x, s_Chain[l_Index + 1].y + VEHICLE_RAY_HEIGHT, s_Chain[l_Index + 1].z)
-			s_Check.Segments = s_Check.Segments + 1
-			s_Budget = s_Budget - 1
-			local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, s_Flags) end)
-			if s_Ok then
-				s_Kind, s_Where = _StaticWallHit(s_Hits)
-				if s_Kind ~= nil then break end
+			local s_A, s_B = s_Chain[l_Index], s_Chain[l_Index + 1]
+			-- three rays: the centre line and the vehicle's two flanks (VEHICLE_HALF_WIDTH to each side), so a
+			-- wall the bake never saw still keeps the vehicle's own width away from the route
+			local s_Dx, s_Dz = s_B.x - s_A.x, s_B.z - s_A.z
+			local s_Len = math.max(0.01, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
+			local s_Nx, s_Nz = -s_Dz / s_Len * VEHICLE_HALF_WIDTH, s_Dx / s_Len * VEHICLE_HALF_WIDTH
+			for l_Side = -1, 1 do
+				local s_From = Vec3(s_A.x + s_Nx * l_Side, s_A.y + VEHICLE_RAY_HEIGHT, s_A.z + s_Nz * l_Side)
+				local s_To = Vec3(s_B.x + s_Nx * l_Side, s_B.y + VEHICLE_RAY_HEIGHT, s_B.z + s_Nz * l_Side)
+				s_Check.Segments = s_Check.Segments + 1
+				s_Budget = s_Budget - 1
+				local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, s_Flags) end)
+				if s_Ok then
+					s_Kind, s_Where = _StaticWallHit(s_Hits)
+					if s_Kind ~= nil then break end
+				end
 			end
+			if s_Kind ~= nil then break end
 		end
 		if s_Kind ~= nil then
 			s_Check.Blocked = s_Check.Blocked + 1
