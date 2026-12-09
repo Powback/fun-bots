@@ -382,28 +382,45 @@ end
 
 ---A cover point for p_Bot against p_Enemy: the closest mesh point within COVER_SEARCH with cover that a raycast
 ---confirms, at most p_Budget raycast pairs. nil = stay where you are.
-local function _CoverFor(p_Bot, p_Enemy, p_Budget)
-	local s_Mesh = require('NavZones'):GetMesh()
+-- cover spots taken, so two soldiers do not pick the same one: point index -> { Bot = id, Until = time }
+local m_CoverTaken = {}
+local COVER_HOLD = 20.0
+
+---Cover from the enemy: mesh points within COVER_SEARCH, not beyond the enemy, scored Killzone-style (the
+---squad-tactics research, finding 2): covered FROM the enemy's direction by the bake's directional masks (high
+---cover best, low cover next, the old count only as a tiebreak), then distance; a spot another soldier holds is
+---skipped. On a bake without masks the count decides as before. Returns the position and whether it is low cover
+---(the soldier crouches behind it).
+local function _CoverFor(p_Bot, p_Enemy, p_Budget, p_Now)
+	local s_NavZones = require('NavZones')
+	local s_Mesh = s_NavZones:GetMesh()
 	if s_Mesh == nil or s_Mesh.Grid == nil then return nil, p_Budget end
 	local s_Here = p_Bot._Probe or _Pos(p_Bot)
-	local s_Candidates = {}
-	for _, l_Index in ipairs(require('NavZones'):PointsAround(s_Mesh, s_Here, COVER_SEARCH)) do
+	local s_Id = p_Bot.m_Player and p_Bot.m_Player.id
+	local s_Now = p_Now or 0
+	local s_Best, s_BestScore, s_BestLow = nil, -math.huge, false
+	for _, l_Index in ipairs(s_NavZones:PointsAround(s_Mesh, s_Here, COVER_SEARCH)) do
 		local s_Point = s_Mesh.Points[l_Index]
-		if s_Point ~= nil and (s_Point.Cover or 0) > 0 and math.abs(s_Point.Position.y - s_Here.y) < 3.0 then
+		local s_Taken = m_CoverTaken[l_Index]
+		local s_Free = s_Taken == nil or s_Taken.Bot == s_Id or s_Taken.Until < s_Now
+		local s_Masked = ((s_Point and s_Point.CoverLow) or 0) | ((s_Point and s_Point.CoverHigh) or 0)
+		if s_Point ~= nil and s_Free and (s_Masked ~= 0 or (s_Point.Cover or 0) > 0) and math.abs(s_Point.Position.y - s_Here.y) < 3.0 then
 			local s_D = _Flat(s_Here, s_Point.Position)
 			-- not beyond the enemy, not farther from it than we are plus a little
 			if s_D <= COVER_SEARCH and _Flat(s_Point.Position, p_Enemy) <= _Flat(s_Here, p_Enemy) + 6.0 and _Flat(s_Point.Position, p_Enemy) > 6.0 then
-				s_Candidates[#s_Candidates + 1] = { Index = l_Index, Distance = s_D - (s_Point.Cover or 0) * 0.5 }
+				local s_High = s_NavZones.CoveredFrom and s_NavZones:CoveredFrom(s_Point, p_Enemy, true) or false
+				local s_Low = not s_High and s_NavZones.CoveredFrom and s_NavZones:CoveredFrom(s_Point, p_Enemy, false) or false
+				local s_Score = (s_High and 40 or (s_Low and 25 or 0)) + (s_Point.Cover or 0) * 1.0 - s_D * 1.5
+				if s_Masked ~= 0 and not s_High and not s_Low then s_Score = s_Score - 30 end -- its walls face the wrong way
+				if s_Score > s_BestScore then s_Best, s_BestScore, s_BestLow = l_Index, s_Score, s_Low end
 			end
 		end
 	end
-	table.sort(s_Candidates, function(a, b) return a.Distance < b.Distance end)
-	-- No raycast confirmation: the bake's cover count is the evidence. Two raycasts per candidate per bot per
-	-- contact, on top of the sight checks, preceded an engine deadlock (a job thread waiting on a critical
-	-- section the game thread held); the budget is kept for the day the engine side is understood.
-	local s_Pick = s_Candidates[1]
-	if s_Pick ~= nil then return s_Mesh.Points[s_Pick.Index].Position, p_Budget end
-	return nil, p_Budget
+	-- No raycast confirmation: the bake's cover is the evidence (verified per level by NavZones' cover check).
+	-- Two raycasts per candidate per bot per contact preceded an engine deadlock.
+	if s_Best == nil then return nil, p_Budget end
+	if s_Id ~= nil then m_CoverTaken[s_Best] = { Bot = s_Id, Until = s_Now + COVER_HOLD } end
+	return s_Mesh.Points[s_Best].Position, p_Budget, s_BestLow
 end
 
 ---A point beside the enemy for the flank: FLANK_OFFSET to the side (the side with a mesh point).
@@ -526,12 +543,17 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 		local s_Id = l_Bot.m_Player.id
 		local s_Cover = s_Contact.Cover[s_Id]
 		if s_Cover == nil or p_Now - s_Cover.At > COVER_RECHECK then
-			local s_Point
-			s_Point, s_Budget = _CoverFor(l_Bot, s_Enemy, s_Budget)
+			local s_Point, s_Low
+			s_Point, s_Budget, s_Low = _CoverFor(l_Bot, s_Enemy, s_Budget, p_Now)
 			s_Contact.Cover[s_Id] = { At = p_Now, Point = s_Point }
 			_Unfollow(p_State, l_Bot)
 			if s_Point ~= nil and _Flat(_Pos(l_Bot), s_Point) > 1.5 then
-				if not _Walk(l_Bot, 'cover', s_Point) then _Hold(l_Bot, 'cover') end
+				if not _Walk(l_Bot, 'cover', s_Point) then _Hold(l_Bot, 'cover')
+				elseif s_Low then
+					-- low cover hides a crouching soldier only: the last stretch into it crouched
+					local s_Route = l_Bot._FollowWayPoints
+					if s_Route ~= nil and #s_Route > 0 then s_Route[#s_Route].SpeedMode = BotMoveSpeeds.SlowCrouch end
+				end
 			else
 				_Hold(l_Bot, 'cover')
 			end
