@@ -112,6 +112,8 @@ function NavZones:Clear()
 	self._VehicleCheck = nil
 	self._VehicleCheckDone = nil
 	self._WallScan = nil
+	self._WalkCheck = nil
+	self._WalkCheckDone = nil
 	---@type table<string, NavZone>
 	self._Zones = {}
 	---@type NavZone|nil
@@ -737,9 +739,120 @@ local function _StaticWallHit(p_Hits)
 	return s_Kind, s_Hit.position
 end
 
+-- ─── in-engine height check of the walk mesh ─────────────────────────────────
+-- The bake's terrain has no height samples for 127 of XP1_001's 243 tiles, so around the sunken highway the
+-- walk mesh crosses the embankment as if it were flat; every frozen bot of attempt 17 (13 respawns) stood on
+-- that edge against a retaining wall. Once per level: a ray down through every walk point sets the point to
+-- the engine's ground; an edge whose ends then differ by more than a soldier climbs is removed, told from a
+-- ramp by the ground at the edge's midpoint (a ramp is half-way up there, a wall is at one end).
+local WALK_PROBE_UP, WALK_PROBE_DOWN = 8.0, 12.0
+local WALK_STEP_MAX = 1.2       -- a step higher than this needs a midpoint test
+local WALK_WALL_MAX = 3.5       -- more than this over one edge (<= 5.5 m) is never walkable
+local WALK_MID_SHARE = 0.4      -- the midpoint ground within this share of the half-step of linear = a ramp
+local WALK_CHECK_PER_CALL = 300
+
+---@return boolean done
+function NavZones:_WalkHeightStep()
+	local s_Mesh = self._Mesh
+	if s_Mesh == nil or self._WalkCheckDone then return true end
+	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
+	local s_Points = s_Mesh.Points
+	if self._WalkCheck == nil then
+		self._WalkCheck = { Index = 1, Phase = 'points', Moved = 0, Probed = 0, Removed = 0, Lines = {}, Mid = {}, Since = SharedUtils:GetTime(), Edges = nil, EdgeIndex = 1 }
+	end
+	local s_Check = self._WalkCheck
+	local function ground(p_X, p_Y, p_Z)
+		local s_Ok, s_Hits = pcall(function()
+			return RaycastManager:CollisionRaycast(Vec3(p_X, p_Y + WALK_PROBE_UP, p_Z), Vec3(p_X, p_Y - WALK_PROBE_DOWN, p_Z), 1, 0, s_Flags)
+		end)
+		if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then return s_Hits[1].position.y end
+		return nil
+	end
+	local s_Budget = WALK_CHECK_PER_CALL
+	if s_Check.Phase == 'points' then
+		while s_Budget > 0 do
+			local s_P = s_Points[s_Check.Index]
+			if s_P == nil then
+				s_Check.Phase = 'edges'
+				s_Check.Edges = {}
+				for l_A = 1, #s_Points do
+					for _, l_Edge in ipairs(s_Mesh.Neighbours[l_A] or {}) do
+						if l_A < l_Edge.To and not l_Edge.Removed and l_Edge.Jumps == nil then s_Check.Edges[#s_Check.Edges + 1] = { A = l_A, B = l_Edge.To } end
+					end
+				end
+				break
+			end
+			s_Budget = s_Budget - 1
+			s_Check.Index = s_Check.Index + 1
+			local s_Y = ground(s_P.X, s_P.Y, s_P.Z)
+			if s_Y ~= nil then
+				s_Check.Probed = s_Check.Probed + 1
+				if math.abs(s_Y - s_P.Y) > 0.5 then
+					s_Check.Moved = s_Check.Moved + 1
+					s_P.Y = s_Y
+					s_P.Position = Vec3(s_P.X, s_Y, s_P.Z)
+				end
+			end
+		end
+		return false
+	end
+	while s_Budget > 0 do
+		local s_Item = s_Check.Edges[s_Check.EdgeIndex]
+		if s_Item == nil then
+			self._WalkCheckDone = true
+			if s_Check.Removed > 0 then
+				self._Topology = (self._Topology or 0) + 1
+				self._Version = (self._Version or 0) + 1
+				_ComputeParts(s_Mesh)
+			end
+			if #s_Check.Mid > 0 then m_CheckLogger:Write('walk edges removed: ' .. table.concat(s_Check.Mid, ' ')) end
+			m_CheckLogger:Write(string.format('walk mesh heights checked in-engine: %d of %d points moved to the engine ground (> 0.5 m), %d of %d edges removed as steps a soldier cannot make (%.1f s); first: %s',
+				s_Check.Moved, s_Check.Probed, s_Check.Removed, #s_Check.Edges, SharedUtils:GetTime() - s_Check.Since, table.concat(s_Check.Lines, '; ')))
+			return true
+		end
+		s_Budget = s_Budget - 1
+		s_Check.EdgeIndex = s_Check.EdgeIndex + 1
+		local s_A, s_B = s_Points[s_Item.A], s_Points[s_Item.B]
+		local s_Dy = math.abs(s_A.Y - s_B.Y)
+		local s_Flat = math.sqrt((s_A.X - s_B.X) ^ 2 + (s_A.Z - s_B.Z) ^ 2)
+		local s_Wall = false
+		if s_Dy > WALK_WALL_MAX and s_Flat <= 5.5 then
+			s_Wall = true
+		elseif s_Dy > WALK_STEP_MAX then
+			local s_MidY = ground((s_A.X + s_B.X) / 2, (s_A.Y + s_B.Y) / 2, (s_A.Z + s_B.Z) / 2)
+			if s_MidY ~= nil then
+				local s_Linear = (s_A.Y + s_B.Y) / 2
+				s_Wall = math.abs(s_MidY - s_Linear) > WALK_MID_SHARE * s_Dy / 2
+			end
+		end
+		if s_Wall then
+			s_Check.Removed = s_Check.Removed + 1
+			for _, l_Pair in ipairs({ { s_Item.A, s_Item.B }, { s_Item.B, s_Item.A } }) do
+				for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
+					if l_Edge.To == l_Pair[2] then l_Edge.Removed = true end
+				end
+			end
+			if #s_Check.Lines < 30 then
+				s_Check.Lines[#s_Check.Lines + 1] = string.format('%d-%d (%.0f,%.0f,%.0f)->(%.0f,%.0f,%.0f) %.1f m', s_Item.A, s_Item.B, s_A.X, s_A.Y, s_A.Z, s_B.X, s_B.Y, s_B.Z, s_Dy)
+			end
+			s_Check.Mid[#s_Check.Mid + 1] = string.format('%.0f,%.0f', (s_A.X + s_B.X) / 2, (s_A.Z + s_B.Z) / 2)
+			if #s_Check.Mid >= 80 then
+				m_CheckLogger:Write('walk edges removed: ' .. table.concat(s_Check.Mid, ' '))
+				s_Check.Mid = {}
+			end
+		end
+	end
+	return false
+end
+
 ---One budgeted step of the check; call it every pre-update until it reports done (then it is a no-op).
+---The walk mesh height check runs first, then the vehicle edge check, then the wall scan.
 ---@return boolean done
 function NavZones:VehicleCheckStep()
+	if self._Mesh ~= nil and not self._WalkCheckDone then
+		self:_WalkHeightStep()
+		return false
+	end
 	local s_Mesh = self._VehicleMesh
 	if s_Mesh == nil then return true end
 	if self._VehicleCheckDone then return self:_WallScanStep() end
