@@ -499,6 +499,11 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	if p_Bot._RemoteReverseUntil ~= nil then
 		-- reverse ends early once the point is within 60 degrees of the nose (a full reverse would overshoot)
 		local s_Done = p_Bot._RemoteReverseSteer and s_Dot > REMOTE_DRIVE_REVERSE_DONE_DOT and s_Now > p_Bot._RemoteReverseUntil - REMOTE_DRIVE_REVERSE_MAX + 0.8
+		-- the point still lies behind and the vehicle is moving: keep backing towards it (a LAV parked nose-in
+		-- had its first point 12 m behind; the mirrored steering brings the nose round on the way)
+		if p_Bot._RemoteReverseSteer and s_Dot < -0.3 and s_Speed > 0.3 and s_Now >= p_Bot._RemoteReverseUntil - 1.0 then
+			p_Bot._RemoteReverseUntil = s_Now + 1.0
+		end
 		if s_Now < p_Bot._RemoteReverseUntil and not s_Done then
 			p_Bot.m_ActiveSpeedValue = BotMoveSpeeds.Backwards
 		else
