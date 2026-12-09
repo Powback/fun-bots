@@ -774,6 +774,9 @@ local function _StaticWallHit(p_Hits)
 	local s_Ok, s_Kind = pcall(function() return s_Hit.rigidBody.typeInfo.name end)
 	if not s_Ok or type(s_Kind) ~= 'string' then return nil end
 	if s_Kind:find('Vehicle') or s_Kind:find('Soldier') or s_Kind:find('Character') then return nil end
+	-- a dynamic body (a parked vehicle, a prop that gets pushed) is not the level: it blocked the RU yard's
+	-- only exit on XP1_001 at level load and would have for the whole round
+	if s_Kind:find('Dynamic') then return nil end
 	if s_Hit.normal ~= nil and math.abs(s_Hit.normal.y) >= VEHICLE_WALL_NORMAL_Y then return nil end -- a surface, not a face
 	return s_Kind, s_Hit.position
 end
