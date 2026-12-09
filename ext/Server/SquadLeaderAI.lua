@@ -1261,6 +1261,158 @@ function SquadLeaderAI:_Frozen(p_State, p_Alive, p_Now, p_Leader)
 	end
 end
 
+-- ─── anti-tank: a squad's launcher bot goes after enemy armour the team has seen ──────────────────
+-- Attempt 38's census: launcher bots and crewed enemy armour were never within launcher range in a whole match
+-- (closest 316 m, median 535-571 m): armour holds off at its stand-off and the launcher bot stays with its squad.
+-- A team KNOWS an enemy armoured vehicle when one of its bots within AT_SEEN_RANGE has a clear line to it (checked
+-- a few rays per refresh); the known position is kept AT_MEMORY s. A squad whose launcher bot is within
+-- AT_HUNT_RANGE of known armour sends it to a firing spot on the walk mesh AT_SPOT_MIN..AT_SPOT_MAX from the
+-- vehicle with a clear line to it, nearest to the bot; fun-bots' own attack fires the launcher once it sees the
+-- vehicle within Config.MaxShootDistanceRocket. The hunter is out of the squad's formation and contact drill.
+local AT_SEEN_RANGE = 400.0
+local AT_MEMORY = 30.0
+local AT_REFRESH = 2.0
+local AT_RAYS = 8
+local AT_HUNT_RANGE = 450.0
+local AT_SPOT_MIN, AT_SPOT_MAX = 70.0, 130.0
+local AT_HUNT_TIME = 120.0
+local m_KnownArmour = {} -- team -> instanceId -> { Pos, Name, SeenAt, Entity }
+local m_ArmourRefreshAt = {}
+
+local function _IsArmour(p_Name)
+	local s_Name = string.lower(tostring(p_Name))
+	return s_Name:find('t90') or s_Name:find('m1a') or s_Name:find('abrams') or s_Name:find('lav') or s_Name:find('btr')
+		or s_Name:find('bmp') or s_Name:find('m1128') or s_Name:find('sprut') or s_Name:find('2s25') or s_Name:find('tunguska') or s_Name:find('linebacker')
+end
+
+local function _ClearLine(p_From, p_To, p_ToEntity)
+	local s_Ok, s_Hits = pcall(function()
+		return RaycastManager:CollisionRaycast(p_From, p_To, 1, 0, RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
+	end)
+	if not s_Ok or s_Hits == nil or #s_Hits == 0 or s_Hits[1].position == nil then return true end
+	-- the vehicle itself answering is a clear line
+	return s_Hits[1].position:Distance(p_To) < 4.0
+end
+
+---Refreshes what a team knows of enemy armour (budgeted), returns the known list.
+local function _KnownArmour(p_Team, p_Now)
+	m_KnownArmour[p_Team] = m_KnownArmour[p_Team] or {}
+	local s_Known = m_KnownArmour[p_Team]
+	if p_Now - (m_ArmourRefreshAt[p_Team] or -100) >= AT_REFRESH then
+		m_ArmourRefreshAt[p_Team] = p_Now
+		local s_Friends = {}
+		for _, l_Bot in ipairs(m_BotManager:GetBots(p_Team)) do
+			if l_Bot.m_Player ~= nil and l_Bot.m_Player.soldier ~= nil then s_Friends[#s_Friends + 1] = l_Bot end
+		end
+		local s_Rays = 0
+		local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
+		local s_Entity = s_Iterator:Next()
+		while s_Entity ~= nil and s_Rays < AT_RAYS do
+			pcall(function()
+				local s_C = ControllableEntity(s_Entity)
+				local s_Driver = s_C:GetPlayerInEntry(0)
+				local s_Name = m_Vehicles:GetVehicleNameOfEntity(s_C)
+				if s_Driver ~= nil and s_Driver.teamId ~= p_Team and _IsArmour(s_Name) then
+					local s_Pos = s_C.transform.trans
+					local s_Target = Vec3(s_Pos.x, s_Pos.y + 1.5, s_Pos.z)
+					-- the nearest friends first, one ray each until one sees it
+					table.sort(s_Friends, function(p_A, p_B) return _Pos(p_A):Distance(s_Pos) < _Pos(p_B):Distance(s_Pos) end)
+					for _, l_Friend in ipairs(s_Friends) do
+						local s_Here = _Pos(l_Friend)
+						if s_Here:Distance(s_Pos) > AT_SEEN_RANGE or s_Rays >= AT_RAYS then break end
+						s_Rays = s_Rays + 1
+						if _ClearLine(Vec3(s_Here.x, s_Here.y + 1.6, s_Here.z), s_Target) then
+							s_Known[s_C.instanceId] = { Pos = s_Pos:Clone(), Name = tostring(s_Name), SeenAt = p_Now, Entity = s_C }
+							break
+						end
+					end
+				end
+			end)
+			s_Entity = s_Iterator:Next()
+		end
+	end
+	local s_List = {}
+	for l_Id, l_Armour in pairs(s_Known) do
+		local s_Alive = pcall(function() return l_Armour.Entity.transform end)
+		if p_Now - l_Armour.SeenAt > AT_MEMORY or not s_Alive then s_Known[l_Id] = nil else s_List[#s_List + 1] = l_Armour end
+	end
+	return s_List
+end
+
+---A firing spot on the walk mesh AT_SPOT_MIN..AT_SPOT_MAX from the armour with a clear line to it, nearest to the bot.
+local function _FiringSpot(p_Bot, p_Armour)
+	local s_NavZones = require('NavZones')
+	local s_Mesh = s_NavZones:GetMesh()
+	if s_Mesh == nil then return nil end
+	local s_Here = _Pos(p_Bot)
+	local s_Best, s_BestD = nil, math.huge
+	local s_Rays = 0
+	local s_Candidates = s_NavZones:PointsAround(s_Mesh, p_Armour.Pos, AT_SPOT_MAX) or {}
+	table.sort(s_Candidates, function(p_A, p_B) return s_Mesh.Points[p_A].Position:Distance(s_Here) < s_Mesh.Points[p_B].Position:Distance(s_Here) end)
+	for _, l_Index in ipairs(s_Candidates) do
+		local s_P = s_Mesh.Points[l_Index].Position
+		local s_D = s_P:Distance(p_Armour.Pos)
+		if s_D >= AT_SPOT_MIN and s_D <= AT_SPOT_MAX then
+			s_Rays = s_Rays + 1
+			if _ClearLine(Vec3(s_P.x, s_P.y + 1.6, s_P.z), Vec3(p_Armour.Pos.x, p_Armour.Pos.y + 1.5, p_Armour.Pos.z)) then
+				return s_P
+			end
+			if s_Rays >= 12 then break end
+		end
+	end
+	return nil
+end
+
+function SquadLeaderAI:_AntiTank(p_State, p_Leader, p_Alive, p_Now)
+	local s_Hunt = p_State.Hunt
+	if s_Hunt ~= nil then
+		local s_Bot = s_Hunt.Bot
+		_KnownArmour(p_State.Team, p_Now) -- refresh and forget what nobody has seen for AT_MEMORY
+		local s_Known = m_KnownArmour[p_State.Team] and m_KnownArmour[p_State.Team][s_Hunt.Id]
+		local s_Done = nil
+		if s_Bot.m_Player == nil or s_Bot.m_Player.soldier == nil then s_Done = 'the hunter died'
+		elseif s_Known == nil then s_Done = 'the armour is gone or out of sight'
+		elseif p_Now - s_Hunt.Since > AT_HUNT_TIME then s_Done = 'out of time' end
+		if s_Done ~= nil then
+			m_Logger:Write(string.format('squad %d/%d: AT hunt by %s ends: %s', p_State.Team, p_State.Squad, tostring(s_Bot.m_Player and s_Bot.m_Player.name), s_Done))
+			p_State.Hunt = nil
+		end
+		return
+	end
+	if p_Now - (p_State.HuntCheckedAt or 0) < 5.0 then return end
+	p_State.HuntCheckedAt = p_Now
+	local s_Armour = _KnownArmour(p_State.Team, p_Now)
+	if #s_Armour == 0 then return end
+	for _, l_Bot in ipairs(p_Alive) do
+		local s_Gadget = l_Bot.m_PrimaryGadget
+		if s_Gadget ~= nil and (s_Gadget.type == WeaponTypes.Rocket or s_Gadget.type == WeaponTypes.MissileLand) and not _InVehicle(l_Bot)
+			and not (p_State.Care and p_State.Care.Carer == l_Bot) then
+			local s_Here = _Pos(l_Bot)
+			local s_Target, s_TargetD = nil, AT_HUNT_RANGE
+			for _, l_Armour in ipairs(s_Armour) do
+				local s_D = s_Here:Distance(l_Armour.Pos)
+				if s_D < s_TargetD then s_Target, s_TargetD = l_Armour, s_D end
+			end
+			if s_Target ~= nil then
+				local s_Spot = s_TargetD <= AT_SPOT_MAX and s_Here or _FiringSpot(l_Bot, s_Target)
+				if s_Spot ~= nil then
+					_Unfollow(p_State, l_Bot)
+					if s_Spot == s_Here or _Walk(l_Bot, 'at-hunt', s_Spot) then
+						local s_Id = nil
+						for l_Id, l_Known in pairs(m_KnownArmour[p_State.Team]) do if l_Known == s_Target then s_Id = l_Id end end
+						p_State.Hunt = { Bot = l_Bot, Id = s_Id, Since = p_Now }
+						m_Logger:Write(string.format('squad %d/%d: AT hunt: %s (%s) goes for %s %.0f m away, firing spot %.0f m from it',
+							p_State.Team, p_State.Squad, l_Bot.m_Player.name, tostring(s_Gadget.name), s_Target.Name, s_TargetD, s_Spot:Distance(s_Target.Pos)))
+						Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'at-hunt',
+							string.format('%s hunting %s', l_Bot.m_Player.name, s_Target.Name), s_Spot.x, s_Spot.y, s_Spot.z)
+						return
+					end
+				end
+			end
+		end
+	end
+end
+
 function SquadLeaderAI:_Update(p_State, p_Now)
 	local s_Objective = p_State.Objective
 	local s_All, s_Alive = _Members(p_State.Team, p_State.Squad)
@@ -1285,6 +1437,13 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	self:_Care(p_State, s_Leader, s_All, s_Alive, p_Now)
 	s_Care = p_State.Care
 	self:_Frozen(p_State, s_Alive, p_Now, s_Leader)
+	-- the launcher bot hunting enemy armour is out of the formation and the contact drill until the hunt ends
+	self:_AntiTank(p_State, s_Leader, s_Alive, p_Now)
+	if p_State.Hunt ~= nil and p_State.Hunt.Bot ~= s_Leader then
+		local s_Rest = {}
+		for _, l_Bot in ipairs(s_Alive) do if l_Bot ~= p_State.Hunt.Bot then s_Rest[#s_Rest + 1] = l_Bot end end
+		s_Alive = s_Rest
+	end
 
 	-- riding: the vehicle phases own the squad (no contact drill from a seat)
 	if p_State.Ride ~= nil or p_State.Phase == 'gather' or p_State.Phase == 'move' or p_State.Armour ~= nil then
