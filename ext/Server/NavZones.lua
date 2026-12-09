@@ -1253,18 +1253,22 @@ function NavZones:_WallScanStep()
 			pcall(function()
 				local s_Down = RaycastManager:CollisionRaycast(Vec3(s_X, s_Box[5] + 8.0, s_Z), Vec3(s_X, s_Box[5] - 8.0, s_Z), 1, 0, s_Flags)
 				if s_Down == nil or #s_Down == 0 or s_Down[1].position == nil then return end
-				local s_Y = s_Down[1].position.y + VEHICLE_RAY_HEIGHT
+				-- both ray heights the edge check uses; a hit only at 1.5 m (h) is something the 0.5 m ray passes under
+				-- (the wagons on XP1_001's railway at the highway-to-city crossing)
+				for _, l_Height in ipairs(VEHICLE_RAY_HEIGHTS) do
+				local s_Y = s_Down[1].position.y + l_Height
 				for _, l_Dir in ipairs({ { VEHICLE_WALL_SCAN_STEP, 0 }, { 0, VEHICLE_WALL_SCAN_STEP } }) do
 					local s_Hits = RaycastManager:CollisionRaycast(Vec3(s_X, s_Y, s_Z), Vec3(s_X + l_Dir[1], s_Y, s_Z + l_Dir[2]), 1, 0, s_Flags)
 					local s_Kind, s_Where = _StaticWallHit(s_Hits)
 					if s_Kind ~= nil and s_Where ~= nil then
 						s_Scan.Count = s_Scan.Count + 1
-						s_Scan.Hits[#s_Scan.Hits + 1] = string.format('%.1f,%.1f', s_Where.x, s_Where.z)
+						s_Scan.Hits[#s_Scan.Hits + 1] = string.format('%.1f,%.1f%s', s_Where.x, s_Where.z, l_Height > VEHICLE_RAY_HEIGHT and ',h' or '')
 						if #s_Scan.Hits >= 80 then
 							m_CheckLogger:Write('vehicle wall scan: ' .. table.concat(s_Scan.Hits, ' '))
 							s_Scan.Hits = {}
 						end
 					end
+				end
 				end
 			end)
 		end
