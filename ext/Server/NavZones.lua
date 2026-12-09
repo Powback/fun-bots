@@ -752,7 +752,8 @@ function NavZones:VehicleCheckStep()
 			for l_Index = 1, #s_Points do
 				local s_P = s_Points[l_Index]
 				local s_Ok2, s_Hits2 = pcall(function()
-					return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + 25.0, s_P.Z), Vec3(s_P.X, s_P.Y - 25.0, s_P.Z), 1, 0, s_Flags)
+					-- from 3 m up (not 25: that found every roof over a point under cover) to 6 m down
+					return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + 3.0, s_P.Z), Vec3(s_P.X, s_P.Y - 6.0, s_P.Z), 1, 0, s_Flags)
 				end)
 				if s_Ok2 and s_Hits2 ~= nil and #s_Hits2 > 0 and s_Hits2[1].position ~= nil then
 					s_Probed = s_Probed + 1
@@ -766,7 +767,7 @@ function NavZones:VehicleCheckStep()
 			end
 			table.sort(s_Worst, function(p_A, p_B) return math.abs(p_A.Dy) > math.abs(p_B.Dy) end)
 			local s_Lines = {}
-			for l_Index = 1, math.min(12, #s_Worst) do
+			for l_Index = 1, math.min(40, #s_Worst) do
 				local s_W = s_Worst[l_Index]; local s_P = s_Points[s_W.Index]
 				s_Lines[#s_Lines + 1] = string.format('%d(%.0f,%.0f,%.0f)%+.1f %s', s_W.Index, s_P.X, s_P.Y, s_P.Z, s_W.Dy, s_W.Kind)
 			end
