@@ -82,6 +82,7 @@ require('CommanderExecutor')
 -- Bot squads led by their squad leaders, and a commander for a team without a human one.
 require('SquadLeaderAI')
 require('CommanderAI')
+require('BotDebugPublisher')
 ---@type AimEvaluation
 local m_AimEvaluation = require('AimEvaluation')
 ---@type ServerRaycasts
