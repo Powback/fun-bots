@@ -86,9 +86,11 @@ function CommanderExecutor:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
 			else
 				-- one line per distinct loadout (kits differ), not one per spawn
 				self.m_WeaponsLogged = self.m_WeaponsLogged or {}
-				if not self.m_WeaponsLogged[s_Summary] then
-					self.m_WeaponsLogged[s_Summary] = true
-					m_Logger:Write('weapons read from a RealityMod soldier: ' .. tostring(s_Summary))
+				local s_Kit = (g_CommanderAI ~= nil and g_CommanderAI:Kits()[s_Bot.m_Player.id]) or (g_SquadLeaderAI ~= nil and g_SquadLeaderAI:KitFor(s_Bot)) or '?'
+				local s_Key = tostring(s_Kit) .. ' | ' .. tostring(s_Summary)
+				if not self.m_WeaponsLogged[s_Key] then
+					self.m_WeaponsLogged[s_Key] = true
+					m_Logger:Write('weapons read from a RealityMod soldier (' .. tostring(s_Kit) .. '): ' .. tostring(s_Summary))
 				end
 			end
 		end
