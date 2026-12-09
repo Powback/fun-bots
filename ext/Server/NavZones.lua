@@ -722,7 +722,7 @@ local VEHICLE_HALF_WIDTH = 2.5 -- metres: the flank rays; a BTR is 2.9 m wide an
 local VEHICLE_WALL_SCAN = {
 	-- US park, RU park, the US overpass foot (4 of 5 US rides of attempt 16 ended at (60,164,313)), the two
 	-- RU stall spots of attempt 17 ((20,157,-409) 208 m and (15,150,-254) 100 m short of their objectives)
-	XP1_001 = { { 180, 320, 310, 460, 165 }, { 200, -330, 290, -180, 154 }, { 30, 240, 90, 330, 165 },
+	XP1_001 = { { 180, 320, 310, 460, 165 }, { 200, -330, 290, -180, 154 }, { 20, 230, 100, 345, 165 },
 		{ -10, -440, 50, -380, 157 }, { -15, -290, 45, -225, 150 } },
 }
 local VEHICLE_WALL_SCAN_STEP = 2.0
@@ -731,7 +731,14 @@ local VEHICLE_WALL_SCAN_PER_CALL = 100
 local VEHICLE_NARROW_HALF_WIDTH = 1.6 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide, a BTR 2.9)
 -- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
 -- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
-local VEHICLE_CHECK_REPORT = { XP1_001 = { 180, 320, 310, 460 } }
+local VEHICLE_CHECK_REPORT = { XP1_001 = { { 180, 320, 310, 460 }, { 20, 230, 100, 345 } } } -- the US park; the overpass foot where every US ride stalled
+
+local function _InBoxes(p_Boxes, p_X, p_Z)
+	for _, l_Box in ipairs(p_Boxes) do
+		if p_X >= l_Box[1] and p_Z >= l_Box[2] and p_X <= l_Box[3] and p_Z <= l_Box[4] then return true end
+	end
+	return false
+end
 
 local function _StaticWallHit(p_Hits)
 	if p_Hits == nil or #p_Hits == 0 then return nil end
@@ -893,8 +900,8 @@ function NavZones:VehicleCheckStep()
 		end
 		self._VehicleCheck = { Index = 1, Edges = s_List, Blocked = 0, Segments = 0, Since = SharedUtils:GetTime(), Kinds = {}, Heights = {} }
 		local s_LevelOk, s_Level = pcall(function() return SharedUtils:GetLevelName() or '' end)
-		for l_Name, l_Box in pairs(VEHICLE_CHECK_REPORT) do
-			if s_LevelOk and s_Level:find(l_Name, 1, true) then self._VehicleCheck.Report = l_Box end
+		for l_Name, l_Boxes in pairs(VEHICLE_CHECK_REPORT) do
+			if s_LevelOk and s_Level:find(l_Name, 1, true) then self._VehicleCheck.Report = l_Boxes end
 		end
 	end
 	local s_Check = self._VehicleCheck
@@ -956,7 +963,7 @@ function NavZones:VehicleCheckStep()
 						if s_Check.Report ~= nil then
 							local s_P, s_Q = s_Points[l_Item.A], s_Points[l_Item.B]
 							local s_Mx, s_Mz = (s_P.X + s_Q.X) / 2, (s_P.Z + s_Q.Z) / 2
-							if s_Mx >= s_Check.Report[1] and s_Mz >= s_Check.Report[2] and s_Mx <= s_Check.Report[3] and s_Mz <= s_Check.Report[4] then
+							if _InBoxes(s_Check.Report, s_Mx, s_Mz) then
 								m_CheckLogger:Write(string.format('vehicle edge %d-%d (%.0f,%.0f)->(%.0f,%.0f) the only link between parts but too narrow: %s at (%.1f,%.1f,%.1f) within %.1f m',
 									l_Item.A, l_Item.B, s_P.X, s_P.Z, s_Q.X, s_Q.Z, s_Kind2, s_Where2 and s_Where2.x or 0, s_Where2 and s_Where2.y or 0, s_Where2 and s_Where2.z or 0, VEHICLE_NARROW_HALF_WIDTH))
 							end
@@ -1044,8 +1051,7 @@ function NavZones:VehicleCheckStep()
 		s_Item.Chain = s_Chain
 		if s_Kind ~= nil and s_Check.Report ~= nil then
 			local s_Mx, s_Mz = (s_A.X + s_B.X) / 2, (s_A.Z + s_B.Z) / 2
-			local s_R = s_Check.Report
-			if s_Mx >= s_R[1] and s_Mz >= s_R[2] and s_Mx <= s_R[3] and s_Mz <= s_R[4] then
+			if _InBoxes(s_Check.Report, s_Mx, s_Mz) then
 				m_CheckLogger:Write(string.format('vehicle edge %d-%d (%.0f,%.0f,%.0f)->(%.0f,%.0f,%.0f) blocked by %s at (%.1f,%.1f,%.1f) on the %s ray', s_Item.A, s_Item.B,
 					s_A.X, s_A.Y, s_A.Z, s_B.X, s_B.Y, s_B.Z, s_Kind, s_Where and s_Where.x or 0, s_Where and s_Where.y or 0, s_Where and s_Where.z or 0, s_CentreHit and 'centre' or 'flank'))
 			end
