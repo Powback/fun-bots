@@ -718,7 +718,10 @@ local VEHICLE_HALF_WIDTH = 2.5 -- metres: the flank rays; a BTR is 2.9 m wide an
 -- render over the minimap as the walls the engine actually has. The US vehicle park on XP1_001 exists in no
 -- offline source; its exit was found by this scan, not by guessing. {x0, z0, x1, z1, ground y}.
 local VEHICLE_WALL_SCAN = {
-	XP1_001 = { { 190, 320, 300, 410, 165 }, { 200, -330, 290, -180, 154 }, { 30, 240, 90, 330, 165 } },
+	-- US park, RU park, the US overpass foot (4 of 5 US rides of attempt 16 ended at (60,164,313)), the two
+	-- RU stall spots of attempt 17 ((20,157,-409) 208 m and (15,150,-254) 100 m short of their objectives)
+	XP1_001 = { { 190, 320, 300, 410, 165 }, { 200, -330, 290, -180, 154 }, { 30, 240, 90, 330, 165 },
+		{ -10, -440, 50, -380, 157 }, { -15, -290, 45, -225, 150 } },
 }
 local VEHICLE_WALL_SCAN_STEP = 2.0
 local VEHICLE_WALL_SCAN_PER_CALL = 100
