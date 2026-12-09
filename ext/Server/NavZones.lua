@@ -115,6 +115,8 @@ function NavZones:Clear()
 	self._WallScanStarted = nil
 	self._GroundDump = nil
 	self._GroundDumpDone = nil
+	self._TerrainDump = nil
+	self._TerrainDumpDone = nil
 	---@type table<string, NavZone>
 	self._Zones = {}
 	---@type NavZone|nil
@@ -785,6 +787,68 @@ local function _EdgeHit(p_Chain, p_HalfWidth, p_Flags)
 	return nil, nil, false, s_Rays
 end
 
+-- ─── the engine's terrain for the bake (Registry.BOT.NAV_GROUND_DUMP) ─────────
+-- Where the level's terrain data has no node finer than the bake can read (XP1_001: x 0..512, z 0..512 has only
+-- the depth-2 node, 4 m samples, while the engine's ground there has finer detail no resource we can decode
+-- carries), the bake takes its heights from the engine's own terrain, measured here: per grid cell a ray down
+-- from 400 m; a hit on anything but terrain is passed through (rays from 0.3 m under it) until the terrain
+-- answers. One line per grid row: 'terrain truth: <level> <x0> <z> <step> h,h,h,...' (blank = no terrain hit).
+-- {x0, z0, x1, z1, step}
+local TERRAIN_DUMP = { XP1_001 = { { 0, 0, 512, 512, 1.0 } } }
+local TERRAIN_DUMP_PER_CALL = 400
+
+---One budgeted step of the terrain dump; true when done (or nothing configured for this level).
+function NavZones:_TerrainDumpStep()
+	if self._TerrainDumpDone then return true end
+	local s_T = self._TerrainDump
+	if s_T == nil then
+		local s_LevelOk, s_Level = pcall(function() return SharedUtils:GetLevelName() or '' end)
+		local s_Boxes = nil
+		for l_Name, l_List in pairs(TERRAIN_DUMP) do
+			if s_LevelOk and s_Level:find(l_Name, 1, true) then s_Boxes = l_List; s_T = { Level = l_Name } end
+		end
+		if s_Boxes == nil then self._TerrainDumpDone = true; return true end
+		s_T.Boxes, s_T.Box, s_T.I, s_T.J, s_T.Row, s_T.Cells, s_T.Since = s_Boxes, 1, 0, 0, {}, 0, SharedUtils:GetTime()
+		self._TerrainDump = s_T
+	end
+	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
+	local function isTerrain(p_Hit)
+		if p_Hit.rigidBody == nil then return true end
+		local s_Ok, s_Name = pcall(function() return p_Hit.rigidBody.typeInfo.name end)
+		return s_Ok and type(s_Name) == 'string' and s_Name:find('Terrain') ~= nil
+	end
+	for _ = 1, TERRAIN_DUMP_PER_CALL do
+		local s_Box = s_T.Boxes[s_T.Box]
+		if s_Box == nil then
+			m_CheckLogger:Write(string.format('terrain truth done: %d cells, %.1f s', s_T.Cells, SharedUtils:GetTime() - s_T.Since))
+			self._TerrainDumpDone = true
+			return true
+		end
+		local s_Step = s_Box[5]
+		local s_X = s_Box[1] + s_T.I * s_Step
+		local s_Z = s_Box[2] + s_T.J * s_Step
+		if s_X > s_Box[3] then
+			m_CheckLogger:Write(string.format('terrain truth: %s %.2f %.2f %.2f %s', s_T.Level, s_Box[1], s_Z, s_Step, table.concat(s_T.Row, ',')))
+			s_T.Row = {}
+			s_T.I = 0; s_T.J = s_T.J + 1
+			if s_Box[2] + s_T.J * s_Step > s_Box[4] then s_T.Box = s_T.Box + 1; s_T.J = 0 end
+		else
+			s_T.I = s_T.I + 1
+			s_T.Cells = s_T.Cells + 1
+			local s_Height = ''
+			local s_From = 400.0
+			for _ = 1, 8 do
+				local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(Vec3(s_X, s_From, s_Z), Vec3(s_X, 50.0, s_Z), 1, 0, s_Flags) end)
+				if not s_Ok or s_Hits == nil or #s_Hits == 0 or s_Hits[1].position == nil then break end
+				if isTerrain(s_Hits[1]) then s_Height = string.format('%.2f', s_Hits[1].position.y); break end
+				s_From = s_Hits[1].position.y - 0.3
+			end
+			s_T.Row[#s_T.Row + 1] = s_Height
+		end
+	end
+	return false
+end
+
 -- ─── ground truth for the bake (Registry.BOT.NAV_GROUND_DUMP) ─────────────────
 local GROUND_DUMP_STEP = 4.0
 local GROUND_DUMP_PER_CALL = 200
@@ -1059,6 +1123,10 @@ end
 ---then the verification. Nothing here changes a mesh.
 function NavZones:VehicleCheckStep()
 	local s_Dump = Registry ~= nil and Registry.BOT.NAV_GROUND_DUMP
+	if s_Dump and not self._TerrainDumpDone then
+		self:_TerrainDumpStep()
+		return false
+	end
 	if s_Dump and not self._GroundDumpDone then
 		self:_GroundDumpStep()
 		return false
