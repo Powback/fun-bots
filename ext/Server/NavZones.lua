@@ -1106,7 +1106,7 @@ function NavZones:VehicleCheckStep()
 					if l_Edge.Removed and not s_Seen[s_Key] then
 						s_Seen[s_Key] = true
 						local s_P, s_Q = s_Points[l_Index], s_Points[l_Edge.To]
-						s_Mid[#s_Mid + 1] = string.format('%.0f,%.0f', (s_P.X + s_Q.X) / 2, (s_P.Z + s_Q.Z) / 2)
+						s_Mid[#s_Mid + 1] = string.format('%.0f,%.0f,%s', (s_P.X + s_Q.X) / 2, (s_P.Z + s_Q.Z) / 2, l_Edge.Why or '?')
 						if #s_Mid >= 80 then
 							m_CheckLogger:Write('vehicle edges removed: ' .. table.concat(s_Mid, ' '))
 							s_Mid = {}
@@ -1190,9 +1190,16 @@ function NavZones:VehicleCheckStep()
 				local s_Band = s_Dy < -0.5 and 'below' or (s_Dy < 0.5 and 'level' or (s_Dy < 1.5 and '+0.5..1.5' or 'above'))
 				s_Check.Heights[s_Band] = (s_Check.Heights[s_Band] or 0) + 1
 			end
+			-- the reason, one code per removed edge, rides along in the 'vehicle edges removed' dump:
+			-- kind (S static, B breakable, G group, T terrain, P step, R grade), ray (c centre, f flank), hit height
+			-- above the ray start in decimetres. Cuts outside the report boxes were unexplained (attempt 29: the
+			-- whole sunken highway, the city and the centre left in fragments of 7-135 points)
+			local s_Code = (s_Kind:find('grade') and 'R') or (s_Kind:find('^step') and 'P') or (s_Kind:find('Breakable') and 'B')
+				or (s_Kind:find('Group') and 'G') or (s_Kind:find('Terrain') and 'T') or 'S'
+			s_Code = s_Code .. (s_CentreHit and 'c' or 'f') .. (s_Where ~= nil and string.format('%d', math.floor((s_Where.y - (s_Chain[1].y + VEHICLE_RAY_HEIGHT)) * 10 + 0.5)) or '')
 			for _, l_Pair in ipairs({ { s_Item.A, s_Item.B }, { s_Item.B, s_Item.A } }) do
 				for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
-					if l_Edge.To == l_Pair[2] then l_Edge.Removed = true end
+					if l_Edge.To == l_Pair[2] then l_Edge.Removed = true; l_Edge.Why = s_Code end
 				end
 			end
 			if s_Check.Blocked <= 40 then
