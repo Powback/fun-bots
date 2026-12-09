@@ -46,6 +46,11 @@ local CONTACT_RANGE = 90.0     -- metres: an enemy seen farther away is reported
 local COVER_SEARCH = 16.0      -- metres around a bot searched for a cover point
 local COVER_RECHECK = 10.0     -- seconds before a base-of-fire bot looks for better cover again
 local FLANK_OFFSET = 18.0      -- metres beside the enemy the manoeuvre element goes to first
+local FLANK_RANGE = 50.0       -- metres from the enemy: farther, the manoeuvre element first bounds cover to cover
+local BOUND_STEP = 22.0        -- metres per bound toward the enemy (Advance-Cover, the squad-tactics research)
+local BOUND_TIME = 20.0        -- seconds a bound may take before the next one is planned
+local CONTACT_JOIN = 60.0      -- metres from the leader: farther members (just respawned at a main) take no role in the
+                               -- drill, they move to the leader (attempt 44: flank leads 100-356 m from their flank point)
 local FORMATION_EVERY = 2.5    -- seconds between formation slot updates on the move
 local FORMATION_SLOTS = {      -- wedge behind the leader: right, left, rear right, rear left, ... (metres: side, back)
 	{ 5.0, 6.0 }, { -5.0, 6.0 }, { 9.0, 12.0 }, { -9.0, 12.0 }, { 3.0, 17.0 }, { -3.0, 17.0 }, { 0.0, 22.0 },
@@ -423,6 +428,27 @@ local function _CoverFor(p_Bot, p_Enemy, p_Budget, p_Now)
 	return s_Mesh.Points[s_Best].Position, p_Budget, s_BestLow
 end
 
+---The next bound toward the enemy: a cover point (covered from the enemy) around a spot BOUND_STEP closer, never
+---closer than 60% of FLANK_RANGE. Without cover there, the mesh point at that spot. Returns the point, the ray budget
+---and whether it is low cover.
+local function _BoundPoint(p_Lead, p_Enemy, p_Budget, p_Now)
+	local s_NavZones = require('NavZones')
+	local s_Mesh = s_NavZones:GetMesh()
+	if s_Mesh == nil then return nil, p_Budget end
+	local s_From = _Pos(p_Lead)
+	local s_Dx, s_Dz = p_Enemy.x - s_From.x, p_Enemy.z - s_From.z
+	local s_Len = math.max(1.0, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
+	local s_Step = math.min(BOUND_STEP, math.max(0.0, s_Len - FLANK_RANGE * 0.6))
+	if s_Step < 5.0 then return nil, p_Budget end
+	local s_Ahead = Vec3(s_From.x + s_Dx / s_Len * s_Step, s_From.y, s_From.z + s_Dz / s_Len * s_Step)
+	local s_Closest = s_NavZones:Closest(s_Mesh, s_Ahead)
+	if s_Closest == nil or _Flat(s_Mesh.Points[s_Closest].Position, s_Ahead) > 12.0 then return nil, p_Budget end
+	local s_Probe = s_Mesh.Points[s_Closest].Position
+	local s_Point, s_Budget, s_Low = _CoverFor({ _Probe = s_Probe, m_Player = p_Lead.m_Player }, p_Enemy, p_Budget, p_Now)
+	if s_Point == nil then return s_Probe:Clone(), s_Budget, false end
+	return s_Point, s_Budget, s_Low
+end
+
 ---A point beside the enemy for the flank: FLANK_OFFSET to the side (the side with a mesh point).
 local function _FlankPoint(p_From, p_Enemy)
 	local s_Mesh = require('NavZones'):GetMesh()
@@ -457,10 +483,11 @@ function SquadLeaderAI:_ContactReport(p_State, p_Contact, p_EndAlive, p_Now, p_O
 	end
 	-- how close the flank lead got to its flank point (attempt 41: 27 of 32 flanks never left the 'flank' stage)
 	local s_Flank = p_Contact.Flank or {}
+	local s_Bounds = (s_R.Bounds or 0) > 0 and string.format(', bounds %d', s_R.Bounds) or ''
 	local s_FlankLeft = s_Flank.Best and string.format(', flank point closest %.0f m (replans %d)', s_Flank.Best, s_Flank.Replans or 0) or ''
 	m_Logger:Write(string.format('CONTACT REPORT team %d squad %d: outcome %s, %d s, members %d -> %d (lost %d), enemies seen %d, dead now %d, first in cover %s, bursts %d, flank %s%s',
 		p_State.Team, p_State.Squad, p_Outcome, math.floor(p_Now - p_Contact.Since), s_R.Start, p_EndAlive, math.max(0, s_R.Start - p_EndAlive),
-		s_Seen, s_Dead, s_R.CoverFirst and string.format('%.1f s', s_R.CoverFirst) or '-', s_R.Bursts, s_R.FlankReached, s_FlankLeft))
+		s_Seen, s_Dead, s_R.CoverFirst and string.format('%.1f s', s_R.CoverFirst) or '-', s_R.Bursts, s_R.FlankReached, s_FlankLeft .. s_Bounds))
 end
 
 function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
@@ -529,8 +556,16 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	local s_Care = p_State.Care
 	-- roles: leader and automatic rifleman = base of fire; the others = manoeuvre (with fewer than 3, all fire)
 	local s_Fire, s_Move = {}, {}
+	local s_LeaderPos = _Pos(p_Leader)
 	for _, l_Bot in ipairs(p_Alive) do
-		if not (s_Care and s_Care.Carer == l_Bot) then
+		if l_Bot ~= p_Leader and _Flat(_Pos(l_Bot), s_LeaderPos) > CONTACT_JOIN then
+			-- not with the squad (respawned at a main, fell far behind): to the leader, no role in this fight
+			if l_Bot.m_ContactJoinAt == nil or p_Now - l_Bot.m_ContactJoinAt > 12.0 then
+				l_Bot.m_ContactJoinAt = p_Now
+				_Unfollow(p_State, l_Bot)
+				_Walk(l_Bot, 'catchup', s_LeaderPos)
+			end
+		elseif not (s_Care and s_Care.Carer == l_Bot) then
 			local s_Kit = _Kit(l_Bot):lower()
 			if l_Bot == p_Leader or s_Kit:find('automatic') or #p_Alive < 3 then
 				s_Fire[#s_Fire + 1] = l_Bot
@@ -595,7 +630,34 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 		local s_Replan = s_Flank.Point == nil
 			or (s_Flank.Enemy ~= nil and _Flat(s_Flank.Enemy, s_Enemy) > 30.0 and p_Now - (s_Flank.At or 0) > 10.0)
 			or (s_Flank.Stage == 'assault' and p_Now - (s_Flank.At or 0) > 40.0)
-		if s_Replan then
+		local s_Far = _Flat(_Pos(s_Lead), s_Enemy) > FLANK_RANGE
+		if (s_Replan and s_Far) or (s_Flank.Stage == 'bound' and (_Flat(_Pos(s_Lead), s_Flank.Point) < 3.0 or p_Now - s_Flank.At > BOUND_TIME)) then
+			-- Advance-Cover: the pair bounds to cover closer to the enemy while the base of fire covers it; in range, flank
+			local s_Point, s_Low
+			if s_Far then s_Point, s_Budget, s_Low = _BoundPoint(s_Lead, s_Enemy, s_Budget, p_Now) end
+			if s_Flank.Stage == 'bound' and s_Flank.Point ~= nil and _Flat(_Pos(s_Lead), s_Flank.Point) < 3.0 then
+				s_Flank.Progressing = true
+				if s_Contact.Report ~= nil then s_Contact.Report.Bounds = (s_Contact.Report.Bounds or 0) + 1 end
+			end
+			if s_Point ~= nil then
+				s_Flank.Point = s_Point
+				s_Flank.Stage = 'bound'
+				s_Flank.Enemy = s_Enemy:Clone()
+				s_Flank.At = p_Now
+				if s_Contact.Report ~= nil and s_Contact.Report.FlankReached == 'none' then s_Contact.Report.FlankReached = 'bound' end
+				_Unfollow(p_State, s_Lead)
+				if not _Walk(s_Lead, 'moveup', s_Point) then s_Flank.Point = nil
+				elseif s_Low then
+					local s_Route = s_Lead._FollowWayPoints
+					if s_Route ~= nil and #s_Route > 0 then s_Route[#s_Route].SpeedMode = BotMoveSpeeds.SlowCrouch end
+				end
+			else
+				s_Flank.Point = nil -- in range (or no bound possible): flank next tick
+				s_Flank.Stage = nil
+			end
+		elseif s_Flank.Stage == 'bound' then
+			-- bounding: nothing to do until the bound is reached or its time is up
+		elseif s_Replan then
 			s_Flank.Point = _FlankPoint(_Pos(s_Lead), s_Enemy)
 			s_Flank.Enemy = s_Enemy:Clone()
 			s_Flank.At = p_Now
