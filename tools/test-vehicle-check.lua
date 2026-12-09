@@ -38,6 +38,9 @@ RaycastManager = { CollisionRaycast = function(_, p_From, p_To)
 		local y = 0
 		if math.abs(p_From.z - 200) < 2 and p_From.x >= 8 then y = 3 end
 		if math.abs(p_From.z - 250) < 2 then y = 0.3 * p_From.x end
+		-- z 300: a point standing on a 1.5 m HESCO (two surfaces: its top and the ground); z 350: a bridge deck 8 m over a road
+		if math.abs(p_From.z - 300) < 2 and p_From.x >= 8 then return { { position = Vec3(p_From.x, 1.5, p_From.z), normal = Vec3(0, 1, 0) }, { position = Vec3(p_From.x, 0, p_From.z), normal = Vec3(0, 1, 0) } } end
+		if math.abs(p_From.z - 350) < 2 then return { { position = Vec3(p_From.x, 8, p_From.z), normal = Vec3(0, 1, 0) }, { position = Vec3(p_From.x, 0, p_From.z), normal = Vec3(0, 1, 0) } } end
 		return { { position = Vec3(p_From.x, y, p_From.z), normal = Vec3(0, 1, 0) } }
 	end
 	return hitWall(p_From, p_To)
@@ -47,9 +50,11 @@ local nz = dofile(HERE .. '/ext/Server/NavZones.lua')
 local vp = { { 0, 0, 0, 55, 0, 0 }, { 10, 0, 0, 55, 0, 0 }, { 0, 0, 50, 55, 0, 0 }, { 10, 0, 50, 55, 0, 0 }, { 0, 0, 100, 55, 0, 0 }, { 10, 0, 100, 55, 0, 0 },
 	{ 0, -7, 150, 55, 0, 0 }, { 10, -7, 150, 55, 0, 0 }, -- corridor 4: baked 7 m under the ground (no terrain heights)
 	{ 0, 0, 200, 55, 0, 0 }, { 10, 0, 200, 55, 0, 0 },   -- corridor 5: its far point snaps onto a 3 m wall top
-	{ 0, 0, 250, 55, 0, 0 }, { 10, 0, 250, 55, 0, 0 } }  -- corridor 6: a 3 m ramp over 10 m (grade 0.3)
+	{ 0, 0, 250, 55, 0, 0 }, { 10, 0, 250, 55, 0, 0 },   -- corridor 6: a 3 m ramp over 10 m (grade 0.3)
+	{ 0, 0, 300, 55, 0, 0 }, { 10, 0, 300, 55, 0, 0 },   -- corridor 7: its far point stands on a HESCO (ground under it = 0)
+	{ 0, 7, 350, 55, 0, 0 }, { 10, 7, 350, 55, 0, 0 } }  -- corridor 8: a bridge deck baked at 7, deck at 8, road at 0
 local ve = { { 0, 1, 10, {}, 0, {}, 0 }, { 2, 3, 10, {}, 0, {}, 0 }, { 4, 5, 10, {}, 0, {}, 0 }, { 6, 7, 10, {}, 0, {}, 0 },
-	{ 8, 9, 10, {}, 0, {}, 0 }, { 10, 11, 10, {}, 0, {}, 0 } }
+	{ 8, 9, 10, {}, 0, {}, 0 }, { 10, 11, 10, {}, 0, {}, 0 }, { 12, 13, 10, {}, 0, {}, 0 }, { 14, 15, 10, {}, 0, {}, 0 } }
 -- corridor 1 (z = 0): a wall across the centre line. corridor 2 (z = 50): walls 2 m either side of the line
 -- (the 2.5 m flanks hit, the 1.6 m flanks pass). corridor 3 (z = 100): walls 1 m either side (nothing fits).
 -- corridor 4 (z = 150): a wall only between the ground and 2 m up; rays from the baked height would pass under it
@@ -67,7 +72,9 @@ assert(mesh.Points[7].Y == 0 and mesh.Points[8].Y == 0, 'the sunken corridor was
 assert(edge(7, 8).Removed == true, 'the wall at ground height is seen once the points are at the ground')
 assert(mesh.Points[10].Y == 3 and edge(9, 10).Removed == true, 'a point snapped onto a wall top: the step edge is removed')
 assert(math.abs(mesh.Points[12].Y - 3) < 0.01 and not edge(11, 12).Removed, 'a ramp of grade 0.3 stays')
+assert(mesh.Points[14].Y == 0 and not edge(13, 14).Removed, 'a point on a HESCO goes to the ground under it (no step, no wall in this stub)')
+assert(mesh.Points[15].Y == 8 and mesh.Points[16].Y == 8 and not edge(15, 16).Removed, 'a bridge deck keeps the surface nearest the baked height')
 local summary
 for _, l in ipairs(logged) do if l:find('vehicle mesh checked in%-engine') then summary = l end end
-assert(summary and summary:find('5 of 6 edges blocked') and summary:find('1 narrow ones restored') and summary:find('1 such links too narrow'), tostring(summary))
+assert(summary and summary:find('5 of 8 edges blocked') and summary:find('1 narrow ones restored') and summary:find('1 such links too narrow'), tostring(summary))
 print('PASS: centre wall removed, narrow link restored at 1.6 m, too-narrow link stays removed')

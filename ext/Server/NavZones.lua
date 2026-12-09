@@ -735,6 +735,30 @@ local VEHICLE_NARROW_HALF_WIDTH = 1.6 -- a flank-only hit at 2.5 m is re-rayed a
 -- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
 local VEHICLE_CHECK_REPORT = { XP1_001 = { { 180, 320, 310, 460 }, { 20, 230, 100, 345 } } } -- the US park; the overpass foot where every US ride stalled
 
+---The ground under a vehicle point: the LOWEST surface within +8/-12 m of it (a point standing on a HESCO
+---row or a kerb must not be lifted onto it: attempt 21 lifted 975 of them and the RU park kept 9 points),
+---unless the surfaces lie more than 6 m apart (a bridge deck over a road), when the one nearest the baked
+---height is taken.
+---@return number|nil y
+local function _GroundUnder(p_X, p_Y, p_Z, p_Flags)
+	local s_Ok, s_Hits = pcall(function()
+		return RaycastManager:CollisionRaycast(Vec3(p_X, p_Y + 8.0, p_Z), Vec3(p_X, p_Y - 12.0, p_Z), 8, 0, p_Flags)
+	end)
+	if not s_Ok or s_Hits == nil or #s_Hits == 0 then return nil end
+	local s_Lowest, s_Highest, s_Nearest = nil, nil, nil
+	for _, l_Hit in ipairs(s_Hits) do
+		if l_Hit.position ~= nil then
+			local s_Y = l_Hit.position.y
+			if s_Lowest == nil or s_Y < s_Lowest then s_Lowest = s_Y end
+			if s_Highest == nil or s_Y > s_Highest then s_Highest = s_Y end
+			if s_Nearest == nil or math.abs(s_Y - p_Y) < math.abs(s_Nearest - p_Y) then s_Nearest = s_Y end
+		end
+	end
+	if s_Lowest == nil then return nil end
+	if s_Highest - s_Lowest > 6.0 then return s_Nearest end
+	return s_Lowest
+end
+
 local function _InBoxes(p_Boxes, p_X, p_Z)
 	for _, l_Box in ipairs(p_Boxes) do
 		if p_X >= l_Box[1] and p_Z >= l_Box[2] and p_X <= l_Box[3] and p_Z <= l_Box[4] then return true end
@@ -923,10 +947,8 @@ function NavZones:VehicleCheckStep()
 				-- the corners: each probed on its own (a corner on a kerb is not at its endpoints' height)
 				for _, l_Item in ipairs(s_Check.Edges) do
 					for _, l_Corner in ipairs(l_Item.Edge.Corners or {}) do
-						local s_Ok, s_Hits = pcall(function()
-							return RaycastManager:CollisionRaycast(Vec3(l_Corner.x, l_Corner.y + 8.0, l_Corner.z), Vec3(l_Corner.x, l_Corner.y - 12.0, l_Corner.z), 1, 0, s_Flags)
-						end)
-						if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then l_Corner.y = s_Hits[1].position.y end
+						local s_Y = _GroundUnder(l_Corner.x, l_Corner.y, l_Corner.z, s_Flags)
+						if s_Y ~= nil then l_Corner.y = s_Y end
 					end
 				end
 				s_Check.HeightsDone = true
@@ -935,12 +957,10 @@ function NavZones:VehicleCheckStep()
 			end
 			s_Budget = s_Budget - 1
 			s_Check.HeightIndex = s_Check.HeightIndex + 1
-			local s_Ok, s_Hits = pcall(function()
-				return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + 8.0, s_P.Z), Vec3(s_P.X, s_P.Y - 12.0, s_P.Z), 1, 0, s_Flags)
-			end)
-			if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil and math.abs(s_Hits[1].position.y - s_P.Y) > 0.5 then
+			local s_Y = _GroundUnder(s_P.X, s_P.Y, s_P.Z, s_Flags)
+			if s_Y ~= nil and math.abs(s_Y - s_P.Y) > 0.5 then
 				s_Check.Snapped = s_Check.Snapped + 1
-				s_P.Y = s_Hits[1].position.y
+				s_P.Y = s_Y
 				s_P.Position = Vec3(s_P.X, s_P.Y, s_P.Z)
 			end
 		end
@@ -1056,19 +1076,17 @@ function NavZones:VehicleCheckStep()
 		for l_Index = 1, #s_Chain - 1 do
 			local s_P, s_Q = s_Chain[l_Index], s_Chain[l_Index + 1]
 			local s_Dy = math.abs(s_P.y - s_Q.y)
-			local s_Flat = math.max(0.5, math.sqrt((s_P.x - s_Q.x) ^ 2 + (s_P.z - s_Q.z) ^ 2))
-			if s_Dy / s_Flat > VEHICLE_GRADE_MAX then
+			local s_Flat = math.sqrt((s_P.x - s_Q.x) ^ 2 + (s_P.z - s_Q.z) ^ 2)
+			-- segments under 3 m (a corner on a kerb) turn height noise into a grade: judged over 3 m at least
+			if s_Dy / math.max(3.0, s_Flat) > VEHICLE_GRADE_MAX then
 				s_Kind, s_Where = 'step (grade)', Vec3((s_P.x + s_Q.x) / 2, math.max(s_P.y, s_Q.y), (s_P.z + s_Q.z) / 2)
-			elseif s_Dy > VEHICLE_STEP_MAX then
+			elseif s_Dy > VEHICLE_STEP_MAX and s_Flat >= 3.0 then
 				s_Rays = s_Rays + 1
-				local s_Ok, s_Hits = pcall(function()
-					return RaycastManager:CollisionRaycast(Vec3((s_P.x + s_Q.x) / 2, math.max(s_P.y, s_Q.y) + 8.0, (s_P.z + s_Q.z) / 2),
-						Vec3((s_P.x + s_Q.x) / 2, math.min(s_P.y, s_Q.y) - 12.0, (s_P.z + s_Q.z) / 2), 1, 0, s_Flags)
-				end)
-				if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then
+				local s_MidY = _GroundUnder((s_P.x + s_Q.x) / 2, (s_P.y + s_Q.y) / 2, (s_P.z + s_Q.z) / 2, s_Flags)
+				if s_MidY ~= nil then
 					local s_Linear = (s_P.y + s_Q.y) / 2
-					if math.abs(s_Hits[1].position.y - s_Linear) > WALK_MID_SHARE * s_Dy / 2 then
-						s_Kind, s_Where = 'step (wall top)', s_Hits[1].position
+					if math.abs(s_MidY - s_Linear) > WALK_MID_SHARE * s_Dy / 2 then
+						s_Kind, s_Where = 'step (wall top)', Vec3((s_P.x + s_Q.x) / 2, s_MidY, (s_P.z + s_Q.z) / 2)
 					end
 				end
 			end
