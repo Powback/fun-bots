@@ -484,6 +484,7 @@ function SquadLeaderAI:_ContactReport(p_State, p_Contact, p_EndAlive, p_Now, p_O
 	-- how close the flank lead got to its flank point (attempt 41: 27 of 32 flanks never left the 'flank' stage)
 	local s_Flank = p_Contact.Flank or {}
 	local s_Bounds = (s_R.Bounds or 0) > 0 and string.format(', bounds %d', s_R.Bounds) or ''
+	if s_R.CoverPick ~= nil then s_Bounds = s_Bounds .. string.format(', cover pick %.0f m at %.1f s', s_R.CoverPick, s_R.CoverPickAt or 0) end
 	local s_FlankLeft = s_Flank.Best and string.format(', flank point closest %.0f m (replans %d)', s_Flank.Best, s_Flank.Replans or 0) or ''
 	m_Logger:Write(string.format('CONTACT REPORT team %d squad %d: outcome %s, %d s, members %d -> %d (lost %d), enemies seen %d, dead now %d, first in cover %s, bursts %d, flank %s%s',
 		p_State.Team, p_State.Squad, p_Outcome, math.floor(p_Now - p_Contact.Since), s_R.Start, p_EndAlive, math.max(0, s_R.Start - p_EndAlive),
@@ -584,6 +585,10 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 			local s_Point, s_Low
 			s_Point, s_Budget, s_Low = _CoverFor(l_Bot, s_Enemy, s_Budget, p_Now)
 			s_Contact.Cover[s_Id] = { At = p_Now, Point = s_Point }
+			if s_Point ~= nil and s_Contact.Report ~= nil and s_Contact.Report.CoverPick == nil then
+				s_Contact.Report.CoverPick = _Flat(_Pos(l_Bot), s_Point)
+				s_Contact.Report.CoverPickAt = p_Now - s_Contact.Since
+			end
 			_Unfollow(p_State, l_Bot)
 			if s_Point ~= nil and _Flat(_Pos(l_Bot), s_Point) > 1.5 then
 				if not _Walk(l_Bot, 'cover', s_Point) then _Hold(l_Bot, 'cover')
