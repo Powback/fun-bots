@@ -34,6 +34,8 @@ NavZoneFlags = {
 	Crouch = 4,
 	-- A corner of a connection along waypoints where the soldier who recorded them jumped (Bot:UpdateZoneMovement).
 	Jump = 8,
+	-- a cover point (bake rm13+): placed against a solid face, its CoverLow/CoverHigh say which way it covers
+	Cover = 16,
 }
 
 -- The row of the table with the mesh.
