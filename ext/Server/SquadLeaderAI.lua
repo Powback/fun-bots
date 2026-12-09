@@ -1238,8 +1238,9 @@ function SquadLeaderAI:_Frozen(p_State, p_Alive, p_Now)
 		elseif s_Anchor == nil or _Flat(s_Anchor.Pos, s_Pos) > FROZEN_MOVE then
 			l_Bot._FrozenAnchor = { Pos = Vec3(s_Pos.x, s_Pos.y, s_Pos.z), At = p_Now }
 		elseif p_Now - s_Anchor.At > FROZEN_SECONDS then
-			local s_Text = string.format('%s frozen at (%.0f,%.0f,%.0f) for %.0f s with %d way-points, the next %.0f m away: respawning',
-				l_Bot.m_Player.name, s_Pos.x, s_Pos.y, s_Pos.z, p_Now - s_Anchor.At, #l_Bot._FollowWayPoints, _Flat(s_Pos, s_Next.Position))
+			local s_Text = string.format('%s frozen at (%.0f,%.0f,%.0f) for %.0f s with %d way-points, the next %.0f m away (command %s, following %s): respawning',
+				l_Bot.m_Player.name, s_Pos.x, s_Pos.y, s_Pos.z, p_Now - s_Anchor.At, #l_Bot._FollowWayPoints, _Flat(s_Pos, s_Next.Position),
+				tostring(l_Bot._RemoteWalk and l_Bot._RemoteWalk.CommandId), tostring(l_Bot._FollowTargetPlayer ~= nil))
 			m_Logger:Write(string.format('squad %d/%d: %s', p_State.Team, p_State.Squad, s_Text))
 			Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'frozen', s_Text, s_Pos.x, s_Pos.y, s_Pos.z)
 			l_Bot._FrozenAnchor = nil
