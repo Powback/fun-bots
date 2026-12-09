@@ -722,11 +722,16 @@ local VEHICLE_HALF_WIDTH = 2.5 -- metres: the flank rays; a BTR is 2.9 m wide an
 local VEHICLE_WALL_SCAN = {
 	-- US park, RU park, the US overpass foot (4 of 5 US rides of attempt 16 ended at (60,164,313)), the two
 	-- RU stall spots of attempt 17 ((20,157,-409) 208 m and (15,150,-254) 100 m short of their objectives)
-	XP1_001 = { { 190, 320, 300, 410, 165 }, { 200, -330, 290, -180, 154 }, { 30, 240, 90, 330, 165 },
+	XP1_001 = { { 180, 320, 310, 460, 165 }, { 200, -330, 290, -180, 154 }, { 30, 240, 90, 330, 165 },
 		{ -10, -440, 50, -380, 157 }, { -15, -290, 45, -225, 150 } },
 }
 local VEHICLE_WALL_SCAN_STEP = 2.0
 local VEHICLE_WALL_SCAN_PER_CALL = 100
+
+local VEHICLE_NARROW_HALF_WIDTH = 1.6 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide, a BTR 2.9)
+-- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
+-- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
+local VEHICLE_CHECK_REPORT = { XP1_001 = { 180, 320, 310, 460 } }
 
 local function _StaticWallHit(p_Hits)
 	if p_Hits == nil or #p_Hits == 0 then return nil end
@@ -845,6 +850,29 @@ function NavZones:_WalkHeightStep()
 	return false
 end
 
+---Rays a chain of segments at VEHICLE_RAY_HEIGHT: the centre line and both flanks at p_HalfWidth.
+---@return string|nil kind, Vec3|nil where, boolean centreHit, integer rays
+local function _EdgeHit(p_Chain, p_HalfWidth, p_Flags)
+	local s_Rays = 0
+	for l_Index = 1, #p_Chain - 1 do
+		local s_A, s_B = p_Chain[l_Index], p_Chain[l_Index + 1]
+		local s_Dx, s_Dz = s_B.x - s_A.x, s_B.z - s_A.z
+		local s_Len = math.max(0.01, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
+		local s_Nx, s_Nz = -s_Dz / s_Len * p_HalfWidth, s_Dx / s_Len * p_HalfWidth
+		for l_Side = -1, 1 do
+			local s_From = Vec3(s_A.x + s_Nx * l_Side, s_A.y + VEHICLE_RAY_HEIGHT, s_A.z + s_Nz * l_Side)
+			local s_To = Vec3(s_B.x + s_Nx * l_Side, s_B.y + VEHICLE_RAY_HEIGHT, s_B.z + s_Nz * l_Side)
+			s_Rays = s_Rays + 1
+			local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, p_Flags) end)
+			if s_Ok then
+				local s_Kind, s_Where = _StaticWallHit(s_Hits)
+				if s_Kind ~= nil then return s_Kind, s_Where, l_Side == 0, s_Rays end
+			end
+		end
+	end
+	return nil, nil, false, s_Rays
+end
+
 ---One budgeted step of the check; call it every pre-update until it reports done (then it is a no-op).
 ---The walk mesh height check runs first, then the vehicle edge check, then the wall scan.
 ---@return boolean done
@@ -864,6 +892,10 @@ function NavZones:VehicleCheckStep()
 			end
 		end
 		self._VehicleCheck = { Index = 1, Edges = s_List, Blocked = 0, Segments = 0, Since = SharedUtils:GetTime(), Kinds = {}, Heights = {} }
+		local s_LevelOk, s_Level = pcall(function() return SharedUtils:GetLevelName() or '' end)
+		for l_Name, l_Box in pairs(VEHICLE_CHECK_REPORT) do
+			if s_LevelOk and s_Level:find(l_Name, 1, true) then self._VehicleCheck.Report = l_Box end
+		end
 	end
 	local s_Check = self._VehicleCheck
 	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
@@ -877,19 +909,35 @@ function NavZones:VehicleCheckStep()
 			-- An edge only a flank ray hit is narrow, not blocked. Where it was the only link between two parts
 			-- (a base gate, a bridge mouth) it comes back: narrow beats unreachable (US main lost every route
 			-- to the city at 2.5 m flanks; the T-90 crew that reached its stand-off had passed such a gate).
-			local s_Restored = 0
+			-- ...but only if the vehicle fits: the flank rays run again at VEHICLE_NARROW_HALF_WIDTH (the US park on
+			-- XP1_001 had every exit restored this way and the vehicles drove into the wall ends for two rounds)
+			local s_Restored, s_TooNarrow = 0, 0
 			for _, l_Item in ipairs(s_Check.FlankOnly or {}) do
 				if s_Mesh.Part[l_Item.A] ~= s_Mesh.Part[l_Item.B] then
-					for _, l_Pair in ipairs({ { l_Item.A, l_Item.B }, { l_Item.B, l_Item.A } }) do
-						for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
-							if l_Edge.To == l_Pair[2] then l_Edge.Removed = false; l_Edge.Narrow = true end
+					local s_Kind2, s_Where2 = _EdgeHit(l_Item.Chain, VEHICLE_NARROW_HALF_WIDTH, s_Flags)
+					if s_Kind2 ~= nil then
+						s_TooNarrow = s_TooNarrow + 1
+						if s_Check.Report ~= nil then
+							local s_P, s_Q = s_Points[l_Item.A], s_Points[l_Item.B]
+							local s_Mx, s_Mz = (s_P.X + s_Q.X) / 2, (s_P.Z + s_Q.Z) / 2
+							if s_Mx >= s_Check.Report[1] and s_Mz >= s_Check.Report[2] and s_Mx <= s_Check.Report[3] and s_Mz <= s_Check.Report[4] then
+								m_CheckLogger:Write(string.format('vehicle edge %d-%d (%.0f,%.0f)->(%.0f,%.0f) the only link between parts but too narrow: %s at (%.1f,%.1f,%.1f) within %.1f m',
+									l_Item.A, l_Item.B, s_P.X, s_P.Z, s_Q.X, s_Q.Z, s_Kind2, s_Where2 and s_Where2.x or 0, s_Where2 and s_Where2.y or 0, s_Where2 and s_Where2.z or 0, VEHICLE_NARROW_HALF_WIDTH))
+							end
 						end
+					else
+						for _, l_Pair in ipairs({ { l_Item.A, l_Item.B }, { l_Item.B, l_Item.A } }) do
+							for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
+								if l_Edge.To == l_Pair[2] then l_Edge.Removed = false; l_Edge.Narrow = true end
+							end
+						end
+						s_Restored = s_Restored + 1
+						_ComputeParts(s_Mesh)
 					end
-					s_Restored = s_Restored + 1
-					_ComputeParts(s_Mesh)
 				end
 			end
 			s_Check.Restored = s_Restored
+			s_Check.TooNarrow = s_TooNarrow
 			-- ground truth for the heights: a ray down through every vehicle point; the mesh height is the bake's
 			-- floor, the hit is the engine's. Where they differ by more than 1.5 m the bake saw other ground (XP1_001
 			-- US main: vehicles stood 5 m above the mesh, the bake's terrain tiles there carry no height samples).
@@ -921,8 +969,8 @@ function NavZones:VehicleCheckStep()
 			for l_Kind, l_Count in pairs(s_Check.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
 			for l_Band, l_Count in pairs(s_Check.Heights) do s_HeightList[#s_HeightList + 1] = l_Band .. ' ' .. l_Count end
 			table.sort(s_KindList); table.sort(s_HeightList)
-			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces, %d narrow ones restored as the only link between parts (%d ray segments, %.1f s); by body: %s; hit height above the ray start: %s',
-				s_Check.Blocked, #s_Check.Edges, s_Check.Restored or 0, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since, table.concat(s_KindList, ', '), table.concat(s_HeightList, ', ')))
+			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces, %d narrow ones restored as the only link between parts, %d such links too narrow at %.1f m (%d ray segments, %.1f s); by body: %s; hit height above the ray start: %s',
+				s_Check.Blocked, #s_Check.Edges, s_Check.Restored or 0, s_Check.TooNarrow or 0, VEHICLE_NARROW_HALF_WIDTH, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since, table.concat(s_KindList, ', '), table.concat(s_HeightList, ', ')))
 			-- the removed edges by midpoint (x,z), 80 per line: the only record of the mesh the bots route on
 			-- (rendered over the minimap by tools/vehicle-mesh-render.py; the offline bake has 2830 edges more)
 			local s_Mid, s_Seen = {}, {}
@@ -954,30 +1002,17 @@ function NavZones:VehicleCheckStep()
 		local s_Chain = { Vec3(s_A.X, s_A.Y, s_A.Z) }
 		for _, l_Corner in ipairs(s_Item.Edge.Corners or {}) do s_Chain[#s_Chain + 1] = l_Corner end
 		s_Chain[#s_Chain + 1] = Vec3(s_B.X, s_B.Y, s_B.Z)
-		local s_Kind, s_Where = nil, nil
-		local s_CentreHit = false
-		for l_Index = 1, #s_Chain - 1 do
-			local s_A, s_B = s_Chain[l_Index], s_Chain[l_Index + 1]
-			-- three rays: the centre line and the vehicle's two flanks (VEHICLE_HALF_WIDTH to each side), so a
-			-- wall the bake never saw still keeps the vehicle's own width away from the route
-			local s_Dx, s_Dz = s_B.x - s_A.x, s_B.z - s_A.z
-			local s_Len = math.max(0.01, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
-			local s_Nx, s_Nz = -s_Dz / s_Len * VEHICLE_HALF_WIDTH, s_Dx / s_Len * VEHICLE_HALF_WIDTH
-			for l_Side = -1, 1 do
-				local s_From = Vec3(s_A.x + s_Nx * l_Side, s_A.y + VEHICLE_RAY_HEIGHT, s_A.z + s_Nz * l_Side)
-				local s_To = Vec3(s_B.x + s_Nx * l_Side, s_B.y + VEHICLE_RAY_HEIGHT, s_B.z + s_Nz * l_Side)
-				s_Check.Segments = s_Check.Segments + 1
-				s_Budget = s_Budget - 1
-				local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, s_Flags) end)
-				if s_Ok then
-					s_Kind, s_Where = _StaticWallHit(s_Hits)
-					if s_Kind ~= nil then
-						s_CentreHit = (l_Side == 0)
-						break
-					end
-				end
+		local s_Kind, s_Where, s_CentreHit, s_Rays = _EdgeHit(s_Chain, VEHICLE_HALF_WIDTH, s_Flags)
+		s_Check.Segments = s_Check.Segments + s_Rays
+		s_Budget = s_Budget - s_Rays
+		s_Item.Chain = s_Chain
+		if s_Kind ~= nil and s_Check.Report ~= nil then
+			local s_Mx, s_Mz = (s_A.X + s_B.X) / 2, (s_A.Z + s_B.Z) / 2
+			local s_R = s_Check.Report
+			if s_Mx >= s_R[1] and s_Mz >= s_R[2] and s_Mx <= s_R[3] and s_Mz <= s_R[4] then
+				m_CheckLogger:Write(string.format('vehicle edge %d-%d (%.0f,%.0f,%.0f)->(%.0f,%.0f,%.0f) blocked by %s at (%.1f,%.1f,%.1f) on the %s ray', s_Item.A, s_Item.B,
+					s_A.X, s_A.Y, s_A.Z, s_B.X, s_B.Y, s_B.Z, s_Kind, s_Where and s_Where.x or 0, s_Where and s_Where.y or 0, s_Where and s_Where.z or 0, s_CentreHit and 'centre' or 'flank'))
 			end
-			if s_Kind ~= nil then break end
 		end
 		if s_Kind ~= nil then
 			s_Check.Blocked = s_Check.Blocked + 1
