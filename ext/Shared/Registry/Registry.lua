@@ -270,6 +270,10 @@ Registry = {
 		-- Share by which a navigation path may seem longer to a bot (random per bot and life): the bots spread over
 		-- the routes to their objective instead of all taking the shortest one. 0: all take the shortest.
 		NAV_ROUTE_SPREAD = 0.25,
+		-- Verification data for the offline nav bake, off in play: after level load, log the engine's ground (terrain
+		-- and the first object top) on a 4 m grid over the level ('ground truth:' lines). The bake's heights are
+		-- checked against it (tools/navbake); it never changes a mesh.
+		NAV_GROUND_DUMP = false,
 		-- Seconds a bot tries to free a stuck ground-vehicle before they exit it and continue on foot.
 		VEHICLE_STUCK_EXIT_TIME = 30.0,
 		-- Trace delta, a bot uses when they are off a trace path to find his way back to the best path.

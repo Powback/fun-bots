@@ -114,6 +114,8 @@ function NavZones:Clear()
 	self._WallScan = nil
 	self._WalkCheck = nil
 	self._WalkCheckDone = nil
+	self._GroundDump = nil
+	self._GroundDumpDone = nil
 	---@type table<string, NavZone>
 	self._Zones = {}
 	---@type NavZone|nil
@@ -937,7 +939,83 @@ end
 ---One budgeted step of the check; call it every pre-update until it reports done (then it is a no-op).
 ---The walk mesh height check runs first, then the vehicle edge check, then the wall scan.
 ---@return boolean done
+-- ─── ground truth for the bake (Registry.BOT.NAV_GROUND_DUMP) ─────────────────
+local GROUND_DUMP_STEP = 4.0
+local GROUND_DUMP_PER_CALL = 200
+local GROUND_DUMP_PER_LINE = 120
+
+---One budgeted step of the ground dump: per grid cell, a ray down from 400 m. The first surface is logged with
+---its kind (T terrain, S static, G group, B breakable, D dynamic, ? other); when it is not terrain, rays continue
+---from 0.3 m under it (up to 6 times) until the terrain answers, and that height is logged as well:
+---'x,z,kind,y[,terrainY]'. Bounds: the vehicle and walk meshes' extent.
+---@return boolean done
+function NavZones:_GroundDumpStep()
+	if self._GroundDumpDone then return true end
+	local s_Dump = self._GroundDump
+	if s_Dump == nil then
+		local s_X0, s_Z0, s_X1, s_Z1 = math.huge, math.huge, -math.huge, -math.huge
+		for _, l_Mesh in ipairs({ self._Mesh, self._VehicleMesh }) do
+			for _, l_P in ipairs(l_Mesh and l_Mesh.Points or {}) do
+				s_X0, s_Z0 = math.min(s_X0, l_P.X), math.min(s_Z0, l_P.Z)
+				s_X1, s_Z1 = math.max(s_X1, l_P.X), math.max(s_Z1, l_P.Z)
+			end
+		end
+		if s_X0 == math.huge then self._GroundDumpDone = true; return true end
+		s_Dump = { X0 = math.floor(s_X0 / GROUND_DUMP_STEP) * GROUND_DUMP_STEP, Z0 = math.floor(s_Z0 / GROUND_DUMP_STEP) * GROUND_DUMP_STEP,
+			X1 = s_X1, Z1 = s_Z1, I = 0, J = 0, Line = {}, Cells = 0, Since = SharedUtils:GetTime() }
+		self._GroundDump = s_Dump
+		m_CheckLogger:Write(string.format('ground truth: grid %.0f m from (%.0f,%.0f) to (%.0f,%.0f)', GROUND_DUMP_STEP, s_Dump.X0, s_Dump.Z0, s_Dump.X1, s_Dump.Z1))
+	end
+	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
+	local function kind(p_Hit)
+		local s_Ok, s_Name = pcall(function() return p_Hit.rigidBody and p_Hit.rigidBody.typeInfo.name or 'Terrain' end)
+		s_Name = s_Ok and tostring(s_Name) or '?'
+		return (s_Name:find('Terrain') and 'T') or (s_Name:find('Static') and 'S') or (s_Name:find('Group') and 'G')
+			or (s_Name:find('Breakable') and 'B') or (s_Name:find('Dynamic') and 'D') or '?'
+	end
+	for _ = 1, GROUND_DUMP_PER_CALL do
+		local s_X = s_Dump.X0 + s_Dump.I * GROUND_DUMP_STEP
+		local s_Z = s_Dump.Z0 + s_Dump.J * GROUND_DUMP_STEP
+		if s_Z > s_Dump.Z1 then
+			if #s_Dump.Line > 0 then m_CheckLogger:Write('ground truth: ' .. table.concat(s_Dump.Line, ' ')) end
+			m_CheckLogger:Write(string.format('ground truth done: %d cells, %.1f s', s_Dump.Cells, SharedUtils:GetTime() - s_Dump.Since))
+			self._GroundDumpDone = true
+			return true
+		end
+		if s_X > s_Dump.X1 then
+			s_Dump.I = 0; s_Dump.J = s_Dump.J + 1
+		else
+			s_Dump.I = s_Dump.I + 1
+			s_Dump.Cells = s_Dump.Cells + 1
+			local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(Vec3(s_X, 400.0, s_Z), Vec3(s_X, 50.0, s_Z), 1, 0, s_Flags) end)
+			if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then
+				local s_Kind, s_Y = kind(s_Hits[1]), s_Hits[1].position.y
+				local s_Entry = string.format('%.0f,%.0f,%s,%.2f', s_X, s_Z, s_Kind, s_Y)
+				if s_Kind ~= 'T' then
+					local s_From = s_Y - 0.3
+					for _ = 1, 6 do
+						local s_Ok2, s_Hits2 = pcall(function() return RaycastManager:CollisionRaycast(Vec3(s_X, s_From, s_Z), Vec3(s_X, 50.0, s_Z), 1, 0, s_Flags) end)
+						if not s_Ok2 or s_Hits2 == nil or #s_Hits2 == 0 or s_Hits2[1].position == nil then break end
+						if kind(s_Hits2[1]) == 'T' then s_Entry = s_Entry .. string.format(',%.2f', s_Hits2[1].position.y); break end
+						s_From = s_Hits2[1].position.y - 0.3
+					end
+				end
+				s_Dump.Line[#s_Dump.Line + 1] = s_Entry
+				if #s_Dump.Line >= GROUND_DUMP_PER_LINE then
+					m_CheckLogger:Write('ground truth: ' .. table.concat(s_Dump.Line, ' '))
+					s_Dump.Line = {}
+				end
+			end
+		end
+	end
+	return false
+end
+
 function NavZones:VehicleCheckStep()
+	if Registry ~= nil and Registry.BOT.NAV_GROUND_DUMP and not self._GroundDumpDone then
+		self:_GroundDumpStep()
+		return false
+	end
 	if self._Mesh ~= nil and not self._WalkCheckDone then
 		self:_WalkHeightStep()
 		return false
