@@ -710,7 +710,7 @@ end
 local VEHICLE_RAY_HEIGHT = 0.5 -- a kerb lip (0.2 m) passes under it, a 0.6 m ledge or sandbag line does not (a Humvee at 0.2 m/s against something 1 m rays missed)
 local VEHICLE_CHECK_PER_CALL = 120
 local VEHICLE_WALL_NORMAL_Y = 0.6
-local VEHICLE_HALF_WIDTH = 1.5 -- metres: the flank rays (a Humvee is 2.2 m wide, a BTR 2.9 m)
+local VEHICLE_HALF_WIDTH = 2.5 -- metres: the flank rays; a BTR is 2.9 m wide and a driver steering onto a segment swings a metre either side (1.5 still brushed base walls)
 
 local function _StaticWallHit(p_Hits)
 	if p_Hits == nil or #p_Hits == 0 then return nil end
