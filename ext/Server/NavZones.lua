@@ -23,6 +23,8 @@ NavZones = class('NavZones')
 local m_NodeCollection = require('NodeCollection')
 ---@type Logger
 local m_Logger = Logger('NavZones', Debug.Server.PATH)
+-- the in-engine vehicle mesh check always reports (the module logger is quiet unless NavZones debugging is on)
+local m_CheckLogger = Logger('NavZones', true)
 ---@type MinHeap
 local m_Heap = require('__shared/Utils/MinHeap')
 
@@ -743,7 +745,7 @@ function NavZones:VehicleCheckStep()
 		if s_Item == nil then
 			self._VehicleCheckDone = true
 			_ComputeParts(s_Mesh)
-			m_Logger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces (%d ray segments, %.1f s)',
+			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces (%d ray segments, %.1f s)',
 				s_Check.Blocked, #s_Check.Edges, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since))
 			return true
 		end
@@ -771,7 +773,7 @@ function NavZones:VehicleCheckStep()
 				end
 			end
 			if s_Check.Blocked <= 40 then
-				m_Logger:Write(string.format('vehicle edge %d-%d blocked in-engine by %s at (%.0f,%.0f,%.0f)', s_Item.A, s_Item.B, s_Kind,
+				m_CheckLogger:Write(string.format('vehicle edge %d-%d blocked in-engine by %s at (%.0f,%.0f,%.0f)', s_Item.A, s_Item.B, s_Kind,
 					s_Where and s_Where.x or 0, s_Where and s_Where.y or 0, s_Where and s_Where.z or 0))
 			end
 		end
