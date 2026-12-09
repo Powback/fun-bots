@@ -625,6 +625,10 @@ end
 ---One squad per vehicle: entity instanceId -> { Key = "team:squad", Until }. Four squads walked to the same
 ---Humvee and four leaders found its seat taken.
 local m_VehicleClaims = {}
+---Vehicles a squad gave up on (mount timeout, could not drive it): instanceId -> until. A Humvee left where
+---the walk mesh does not reach drew the same squad back every 2 minutes for a 45 s wait (measured).
+local m_VehicleAvoid = {}
+local VEHICLE_AVOID = 420.0
 
 ---A transport the squad can take: the closest land vehicle within RIDE_VEHICLE_RANGE of the leader with a free
 ---driver seat and room for at least one more, not claimed by another squad, no enemy near it (at main it is ours).
@@ -640,7 +644,8 @@ local function _TransportNear(p_Team, p_Position, p_Key, p_Now)
 		if s_Ok and s_Distance < s_BestDistance and s_Controllable.entryCount >= 2 and _IsTransportName(s_Name) then
 			local s_Claim = m_VehicleClaims[s_Controllable.instanceId]
 			local s_Free = s_Claim == nil or s_Claim.Key == p_Key or s_Claim.Until < p_Now
-			if s_Free and s_Controllable:GetPlayerInEntry(0) == nil and _KnownOrGeneric(s_Controllable) ~= nil
+			local s_Avoided = (m_VehicleAvoid[s_Controllable.instanceId] or 0) > p_Now
+			if s_Free and not s_Avoided and s_Controllable:GetPlayerInEntry(0) == nil and _KnownOrGeneric(s_Controllable) ~= nil
 				and not _EnemyNear(p_Team, s_Controllable.transform.trans, 80.0) then
 				s_Best, s_BestDistance = s_Controllable, s_Distance
 			end
@@ -839,6 +844,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 				if l_Bot == p_Leader and (s_Code ~= 0 or not _Driver(p_Leader, s_Entity)) then
 					-- taken or unusable: forget it and look for another one soon
 					m_Logger:Write(string.format('squad %d/%d: the leader cannot drive it (%d), looking for another', p_State.Team, p_State.Squad, s_Code))
+					pcall(function() m_VehicleAvoid[s_Entity.instanceId] = p_Now + VEHICLE_AVOID end)
 					s_Ride.Stage = 'dismount'
 					return true
 				end
@@ -894,6 +900,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			_RideCommand(s_Ride, p_Leader, 'wait', {}) -- the driver waits: no leftover walking points
 		elseif p_Now - s_Ride.Since > (s_Ride.Armour and MOUNT_TIMEOUT * 5 or MOUNT_TIMEOUT) then
 			m_Logger:Write(string.format('squad %d/%d: mounting took too long, walking', p_State.Team, p_State.Squad))
+			if not s_Ride.Armour then pcall(function() m_VehicleAvoid[s_Entity.instanceId] = p_Now + VEHICLE_AVOID end) end
 			s_Ride.Stage = 'dismount'
 		end
 		return true
