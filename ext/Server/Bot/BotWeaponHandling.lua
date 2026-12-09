@@ -74,14 +74,22 @@ function Bot:UpdateWeaponSelection(p_DeltaTime)
 		elseif self._ActiveAction == BotActionFlags.ReviveActive or self._ActiveAction == BotActionFlags.RepairActive or
 			(self._WeaponToUse == BotWeapons.Gadget2 and Config.BotWeapon == BotWeapons.Auto) or
 			Config.BotWeapon == BotWeapons.Gadget2 then
-			if s_CurrentSlot ~= WeaponSlot.WeaponSlot_5 then
-				self:_SetInput(EntryInputActionEnum.EIASelectWeapon5, 1)
+			local s_WantSlot = self.m_SecondaryGadgetSlot or WeaponSlot.WeaponSlot_5
+			if s_CurrentSlot ~= s_WantSlot then
+				self:_SetInput(EntryInputActionEnum['EIASelectWeapon' .. (s_WantSlot + 1)], 1)
 				self.m_ActiveWeapon = self.m_SecondaryGadget
 				self._ShotTimer = -self:GetFirstShotDelay(self._DistanceToPlayer, false)
 			end
 		elseif (self._WeaponToUse == BotWeapons.Gadget1 and Config.BotWeapon == BotWeapons.Auto) or
 			Config.BotWeapon == BotWeapons.Gadget1 then
-			if s_CurrentSlot ~= WeaponSlot.WeaponSlot_2 and
+			-- the launcher sits where the kit put it (RealityMod: slot 2); fun-bots' own kits: slot 3 or 5
+			if self.m_PrimaryGadgetSlot ~= nil then
+				if s_CurrentSlot ~= self.m_PrimaryGadgetSlot then
+					self:_SetInput(EntryInputActionEnum['EIASelectWeapon' .. (self.m_PrimaryGadgetSlot + 1)], 1)
+					self.m_ActiveWeapon = self.m_PrimaryGadget
+					self._ShotTimer = -self:GetFirstShotDelay(self._DistanceToPlayer, false)
+				end
+			elseif s_CurrentSlot ~= WeaponSlot.WeaponSlot_2 and
 				s_CurrentSlot ~= WeaponSlot.WeaponSlot_4 then
 				self:_SetInput(EntryInputActionEnum.EIASelectWeapon4, 1)
 				self:_SetInput(EntryInputActionEnum.EIASelectWeapon3, 1)

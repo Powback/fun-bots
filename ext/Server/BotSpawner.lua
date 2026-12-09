@@ -1032,6 +1032,52 @@ function BotSpawner:UpdateGmWeapon(p_Bot)
 	end
 end
 
+---The weapons the soldier really carries, read back after a spawn that fun-bots did not equip (RealityMod's
+---kits: a LightAntiTank carries its RPG-7 in slot 2, the pistol slot). Each soldier weapon's asset name
+---(.../U_RPG7) is looked up in the weapon list; rockets and missiles become the primary gadget with the slot
+---they sit in, so UpdateWeaponSelection selects that slot instead of fun-bots' fixed one.
+---@param p_Bot Bot
+---@return string summary
+function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
+	local s_Soldier = p_Bot.m_Player and p_Bot.m_Player.soldier
+	if s_Soldier == nil or s_Soldier.weaponsComponent == nil then return 'no soldier' end
+	local s_Found = {}
+	p_Bot.m_PrimaryGadgetSlot, p_Bot.m_SecondaryGadgetSlot = nil, nil
+	for l_Slot = 1, 8 do
+		local s_Ok, s_Weapon = pcall(function()
+			local s_Raw = s_Soldier.weaponsComponent.weapons[l_Slot]
+			return s_Raw and SoldierWeapon(s_Raw) or nil
+		end)
+		if s_Ok and s_Weapon ~= nil and s_Weapon.name ~= nil and s_Weapon.name ~= '' then
+			local s_Parts = s_Weapon.name:split('/')
+			local s_Name = s_Parts[#s_Parts]:gsub('^U_', '')
+			local s_Entry = m_WeaponList:getWeapon(s_Name)
+			if s_Entry ~= nil then
+				local s_Type = s_Entry.type
+				if s_Type == WeaponTypes.Rocket or s_Type == WeaponTypes.MissileLand or s_Type == WeaponTypes.MissileAir then
+					p_Bot.m_PrimaryGadget = s_Entry
+					p_Bot.m_PrimaryGadgetSlot = l_Slot - 1
+				elseif s_Type == WeaponTypes.Medkit or s_Type == WeaponTypes.Ammobag or s_Type == WeaponTypes.Torch or s_Type == WeaponTypes.Defibrillator then
+					p_Bot.m_SecondaryGadget = s_Entry
+					p_Bot.m_SecondaryGadgetSlot = l_Slot - 1
+				elseif s_Type == WeaponTypes.Knife then
+					p_Bot.m_Knife = s_Entry
+				elseif s_Type == WeaponTypes.Grenade then
+					p_Bot.m_Grenade = s_Entry
+				elseif s_Type == WeaponTypes.Pistol then
+					p_Bot.m_Pistol = s_Entry
+				elseif l_Slot == 1 then
+					p_Bot.m_Primary = s_Entry
+				end
+				s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name
+			else
+				s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '?'
+			end
+		end
+	end
+	return table.concat(s_Found, ' ')
+end
+
 function BotSpawner:ClearSpawnSets()
 	if #self._SpawnSets > 0 then
 		self._SpawnSets = {}

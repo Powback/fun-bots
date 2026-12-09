@@ -24,6 +24,8 @@ CommanderExecutor = class('CommanderExecutor')
 local m_Logger = Logger('CommanderExecutor', true)
 ---@type BotManager
 local m_BotManager = require('BotManager')
+---@type BotSpawner
+local m_BotSpawner = require('BotSpawner')
 ---@type NavZones
 local m_NavZones = require('NavZones')
 ---@type Utilities
@@ -75,8 +77,18 @@ end
 
 
 function CommanderExecutor:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
+	if p_Ok then
+		-- RealityMod equipped the soldier, not fun-bots: read the real weapons (launcher slot, gadgets)
+		local s_Bot = m_BotManager:GetBotById(math.tointeger(tonumber(p_PlayerId) or -1) or -1)
+		if s_Bot ~= nil then
+			local s_ReadOk, s_Summary = pcall(function() return m_BotSpawner:ReadWeaponsFromSoldier(s_Bot) end)
+			if not s_ReadOk then m_Logger:Write('weapons read failed: ' .. tostring(s_Summary))
+			elseif not self.m_WeaponsLogged then self.m_WeaponsLogged = true; m_Logger:Write('weapons read from a RealityMod soldier: ' .. tostring(s_Summary)) end
+		end
+		return
+	end
 	-- one log line per distinct refusal reason, not one per bot per retry
-	if p_Ok or self.m_SpawnFailures[p_Text] then return end
+	if self.m_SpawnFailures[p_Text] then return end
 	self.m_SpawnFailures[p_Text] = true
 	m_Logger:Write('RealityMod refused a bot spawn: ' .. tostring(p_Text))
 end

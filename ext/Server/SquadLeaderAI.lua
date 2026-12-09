@@ -61,7 +61,7 @@ local MOUNT_TIMEOUT = 45.0     -- seconds to get everybody aboard before leaving
 local RIDE_STUCK = 35.0        -- seconds without progress: get out and walk (a hard first turn crawls)
 local RIDE_RETRY = 120.0       -- seconds before a squad looks for a vehicle again after giving one up
 
-local KIT_ROLES = { 'Medic', 'AutomaticRifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
+local KIT_ROLES = { 'Medic', 'AutomaticRifleman', 'LightAntiTank', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman', 'Rifleman' }
 
 -- Armour crews (objective.armour = RealityMod vehicle name): the squad holds RM's key for that vehicle, wears
 -- the Crewman kit, mounts it anywhere on the level, drives to a stand-off from the objective and fights from
