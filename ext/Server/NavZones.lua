@@ -906,6 +906,25 @@ local function _EdgeHit(p_Chain, p_HalfWidth, p_Flags)
 	return nil, nil, false, s_Rays
 end
 
+---A sole link too narrow on the straight line is tried with its midpoint shifted sideways, 1 to 3 m either
+---way (the RU park's gate on XP1_001 opens onto a chicane of containers; every straight edge from the point
+---beyond the gate passed within 1.2 m of one). The first offset that clears at p_HalfWidth becomes the edge's
+---corner, so the route bends through the gap.
+---@return Vec3|nil corner
+local function _BendThrough(p_Chain, p_HalfWidth, p_Flags)
+	if #p_Chain ~= 2 then return nil end
+	local s_A, s_B = p_Chain[1], p_Chain[2]
+	local s_Dx, s_Dz = s_B.x - s_A.x, s_B.z - s_A.z
+	local s_Len = math.max(0.01, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
+	local s_Nx, s_Nz = -s_Dz / s_Len, s_Dx / s_Len
+	for _, l_Offset in ipairs({ 1.0, -1.0, 2.0, -2.0, 3.0, -3.0 }) do
+		local s_Mid = Vec3((s_A.x + s_B.x) / 2 + s_Nx * l_Offset, (s_A.y + s_B.y) / 2, (s_A.z + s_B.z) / 2 + s_Nz * l_Offset)
+		local s_Kind = _EdgeHit({ s_A, s_Mid, s_B }, p_HalfWidth, p_Flags)
+		if s_Kind == nil then return s_Mid end
+	end
+	return nil
+end
+
 ---One budgeted step of the check; call it every pre-update until it reports done (then it is a no-op).
 ---The walk mesh height check runs first, then the vehicle edge check, then the wall scan.
 ---@return boolean done
@@ -997,10 +1016,24 @@ function NavZones:VehicleCheckStep()
 			-- to the city at 2.5 m flanks; the T-90 crew that reached its stand-off had passed such a gate).
 			-- ...but only if the vehicle fits: the flank rays run again at VEHICLE_NARROW_HALF_WIDTH (the US park on
 			-- XP1_001 had every exit restored this way and the vehicles drove into the wall ends for two rounds)
-			local s_Restored, s_TooNarrow = 0, 0
+			local s_Restored, s_TooNarrow, s_Bent = 0, 0, 0
 			for _, l_Item in ipairs(s_Check.FlankOnly or {}) do
 				if s_Mesh.Part[l_Item.A] ~= s_Mesh.Part[l_Item.B] then
-					local s_Kind2, s_Where2 = _EdgeHit(l_Item.Chain, VEHICLE_NARROW_HALF_WIDTH, s_Flags)
+					local s_Kind2, s_Where2 = 'blocked', nil
+					if l_Item.FlankOnly then s_Kind2, s_Where2 = _EdgeHit(l_Item.Chain, VEHICLE_NARROW_HALF_WIDTH, s_Flags) end
+					local s_Corner = nil
+					if s_Kind2 ~= nil then
+						s_Corner = _BendThrough(l_Item.Chain, VEHICLE_NARROW_HALF_WIDTH, s_Flags)
+						if s_Corner ~= nil then
+							s_Kind2 = nil
+							s_Bent = (s_Bent or 0) + 1
+							for _, l_Pair in ipairs({ { l_Item.A, l_Item.B }, { l_Item.B, l_Item.A } }) do
+								for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
+									if l_Edge.To == l_Pair[2] then l_Edge.Corners = { s_Corner } end
+								end
+							end
+						end
+					end
 					if s_Kind2 ~= nil then
 						s_TooNarrow = s_TooNarrow + 1
 						if s_Check.Report ~= nil then
@@ -1024,6 +1057,7 @@ function NavZones:VehicleCheckStep()
 			end
 			s_Check.Restored = s_Restored
 			s_Check.TooNarrow = s_TooNarrow
+			s_Check.Bent = s_Bent
 			-- ground truth for the heights: a ray down through every vehicle point; the mesh height is the bake's
 			-- floor, the hit is the engine's. Where they differ by more than 1.5 m the bake saw other ground (XP1_001
 			-- US main: vehicles stood 5 m above the mesh, the bake's terrain tiles there carry no height samples).
@@ -1055,8 +1089,8 @@ function NavZones:VehicleCheckStep()
 			for l_Kind, l_Count in pairs(s_Check.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
 			for l_Band, l_Count in pairs(s_Check.Heights) do s_HeightList[#s_HeightList + 1] = l_Band .. ' ' .. l_Count end
 			table.sort(s_KindList); table.sort(s_HeightList)
-			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces, %d narrow ones restored as the only link between parts, %d such links too narrow at %.1f m (%d ray segments, %.1f s); by body: %s; hit height above the ray start: %s',
-				s_Check.Blocked, #s_Check.Edges, s_Check.Restored or 0, s_Check.TooNarrow or 0, VEHICLE_NARROW_HALF_WIDTH, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since, table.concat(s_KindList, ', '), table.concat(s_HeightList, ', ')))
+			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces, %d narrow ones restored as the only link between parts (%d of them bent through a gap), %d such links too narrow at %.1f m (%d ray segments, %.1f s); by body: %s; hit height above the ray start: %s',
+				s_Check.Blocked, #s_Check.Edges, s_Check.Restored or 0, s_Check.Bent or 0, s_Check.TooNarrow or 0, VEHICLE_NARROW_HALF_WIDTH, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since, table.concat(s_KindList, ', '), table.concat(s_HeightList, ', ')))
 			-- the removed edges by midpoint (x,z), 80 per line: the only record of the mesh the bots route on
 			-- (rendered over the minimap by tools/vehicle-mesh-render.py; the offline bake has 2830 edges more)
 			local s_Mid, s_Seen = {}, {}
@@ -1137,7 +1171,10 @@ function NavZones:VehicleCheckStep()
 		if s_Kind ~= nil then
 			s_Check.Blocked = s_Check.Blocked + 1
 			s_Check.Kinds[s_Kind] = (s_Check.Kinds[s_Kind] or 0) + 1
-			if not s_CentreHit then
+			-- every blocked edge but a step is a restore candidate: flank-only ones by a re-ray at the narrow
+			-- width, centre-blocked ones by a bend through a gap beside the line (a container chicane)
+			if not s_Kind:find('^step') then
+				s_Item.FlankOnly = not s_CentreHit
 				s_Check.FlankOnly = s_Check.FlankOnly or {}
 				s_Check.FlankOnly[#s_Check.FlankOnly + 1] = s_Item
 			end
