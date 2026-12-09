@@ -58,7 +58,7 @@ local ve = { { 0, 1, 10, {}, 0, {}, 0 }, { 2, 3, 10, {}, 0, {}, 0 }, { 4, 5, 10,
 -- corridor 1 (z = 0): a wall across the centre line. corridor 2 (z = 50): walls 2 m either side of the line
 -- (the 2.5 m flanks hit, the 1.6 m flanks pass). corridor 3 (z = 100): walls 1 m either side (nothing fits).
 -- corridor 4 (z = 150): a wall only between the ground and 2 m up; rays from the baked height would pass under it
-walls = { { 5, -1, 1 }, { 5, 52, 53 }, { 5, 47, 48 }, { 5, 100.5, 103 }, { 5, 97, 99.5 }, { 5, 149, 151, 0, 2 } }
+walls = { { 5, -1, 1 }, { 5, 52, 53 }, { 5, 47, 48 }, { 5, 100.5, 103 }, { 5, 97, 99.5 }, { 5, 149, 151, 0, 2 }, { 8, 199, 201, 0, 3 } } -- the wall top's face at x 8
 nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = vp, edges = ve } })
 nz._WalkCheckDone = true
 local n = 0
@@ -70,7 +70,7 @@ assert(edge(3, 4).Removed == false and edge(3, 4).Narrow == true, 'corridor 2 is
 assert(edge(5, 6).Removed == true, 'corridor 3 is too narrow at 1.6 m: stays removed')
 assert(mesh.Points[7].Y == 0 and mesh.Points[8].Y == 0, 'the sunken corridor was moved to the engine ground')
 assert(edge(7, 8).Removed == true, 'the wall at ground height is seen once the points are at the ground')
-assert(mesh.Points[10].Y == 3 and edge(9, 10).Removed == true, 'a point snapped onto a wall top: the step edge is removed')
+assert(mesh.Points[10].Y == 3 and edge(9, 10).Removed == true, 'a point snapped onto a wall top: the horizontal low ray meets its face, the edge is removed')
 assert(math.abs(mesh.Points[12].Y - 3) < 0.01 and not edge(11, 12).Removed, 'a ramp of grade 0.3 stays')
 assert(mesh.Points[14].Y == 0 and not edge(13, 14).Removed, 'a point on a HESCO goes to the ground under it (no step, no wall in this stub)')
 assert(mesh.Points[15].Y == 8 and mesh.Points[16].Y == 8 and not edge(15, 16).Removed, 'a bridge deck keeps the surface nearest the baked height')

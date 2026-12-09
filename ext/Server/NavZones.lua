@@ -730,7 +730,7 @@ local VEHICLE_WALL_SCAN_PER_CALL = 100
 
 local VEHICLE_STEP_MAX = 0.8   -- a height step between an edge's ends above this is probed at the midpoint (wall top vs ramp)
 local VEHICLE_GRADE_MAX = 0.6  -- rise over run above this is never driven (the bake's VEHICLE_GRADE)
-local VEHICLE_NARROW_HALF_WIDTH = 1.6 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide, a BTR 2.9)
+local VEHICLE_NARROW_HALF_WIDTH = 1.2 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide; 1.6 cut the spawn bays the vehicles stand in)
 -- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
 -- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
 local VEHICLE_CHECK_REPORT = { XP1_001 = { { 180, 320, 310, 460 }, { 20, 230, 100, 345 } } } -- the US park; the overpass foot where every US ride stalled
@@ -1102,14 +1102,19 @@ function NavZones:VehicleCheckStep()
 			if s_Dy / math.max(3.0, s_Flat) > VEHICLE_GRADE_MAX then
 				s_Kind, s_Where = 'step (grade)', Vec3((s_P.x + s_Q.x) / 2, math.max(s_P.y, s_Q.y), (s_P.z + s_Q.z) / 2)
 			elseif s_Dy > VEHICLE_STEP_MAX and s_Flat >= 3.0 then
+				-- a horizontal ray at the lower end's height along the segment: it meets a step's face (a wall
+				-- top, a kerb over 0.8 m) and passes over a ramp's surface (|normal.y| >= 0.6 is no face). A
+				-- midpoint probe cannot do this: the engine answers one surface per ray and lands on the
+				-- overpass deck above a ramp (attempt 23: 786 ramps read as wall tops).
 				s_Rays = s_Rays + 1
-				local s_MidY = _GroundUnder((s_P.x + s_Q.x) / 2, (s_P.y + s_Q.y) / 2, (s_P.z + s_Q.z) / 2, s_Flags)
-				if s_MidY ~= nil then
-					local s_Linear = (s_P.y + s_Q.y) / 2
-					-- a 0.5 m floor: a kerb bump on a 1 m rise is not a wall
-					if math.abs(s_MidY - s_Linear) > math.max(0.5, WALK_MID_SHARE * s_Dy / 2) then
-						s_Kind, s_Where = 'step (wall top)', Vec3((s_P.x + s_Q.x) / 2, s_MidY, (s_P.z + s_Q.z) / 2)
-					end
+				local s_Low, s_High = s_P, s_Q
+				if s_Q.y < s_P.y then s_Low, s_High = s_Q, s_P end
+				local s_Ok, s_Hits = pcall(function()
+					return RaycastManager:CollisionRaycast(Vec3(s_Low.x, s_Low.y + VEHICLE_RAY_HEIGHT, s_Low.z), Vec3(s_High.x, s_Low.y + VEHICLE_RAY_HEIGHT, s_High.z), 1, 0, s_Flags)
+				end)
+				if s_Ok then
+					local s_K, s_W = _StaticWallHit(s_Hits)
+					if s_K ~= nil then s_Kind, s_Where = 'step (' .. tostring(s_K) .. ')', s_W end
 				end
 			end
 			if s_Kind ~= nil then break end
