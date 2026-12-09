@@ -984,6 +984,9 @@ function NavZones:_GroundDumpStep()
 			for _, l_Item in ipairs(s_List) do
 				m_CheckLogger:Write(string.format('ground truth object: %s cells %d first at (%.0f,%.1f,%.0f)', l_Item.Key, l_Item.Seen.Count, l_Item.Seen.X, l_Item.Seen.Y, l_Item.Seen.Z))
 			end
+			-- physics bodies do not name their owner, the spatial entities do: which ones' boxes hold these points
+			-- (on XP1_001: the US vehicle park's pad, hit as StaticPhysicsEntity at 164.5 over terrain at 158-161)
+			self:_GroundOwners({ Vec3(250, 164.5, 388), Vec3(244, 164.5, 372), Vec3(256, 164.5, 404), Vec3(272, 170.3, 376) })
 			m_CheckLogger:Write(string.format('ground truth done: %d cells, %d objects, %.1f s', s_Dump.Cells, #s_List, SharedUtils:GetTime() - s_Dump.Since))
 			self._GroundDumpDone = true
 			return true
@@ -999,11 +1002,23 @@ function NavZones:_GroundDumpStep()
 				if s_Kind ~= 'T' then
 					-- which object it is: the hit body's data container, resolved offline against the guid dictionary
 					-- (the US vehicle park on XP1_001 is a static pad no offline source carries)
-					local s_IdOk, s_Id = pcall(function()
-						local s_Data = s_Hits[1].rigidBody.data
-						return string.format('%s %s %s', s_Data.typeInfo.name, tostring(s_Data.instanceGuid), tostring(s_Data.partitionGuid))
-					end)
-					local s_Key = s_IdOk and s_Id or ('?' .. tostring(s_Id))
+					-- a physics body has no data of its own; try the handles VEXT offers in turn and name which one answered
+					local function describe(p_Data, p_Via)
+						if p_Data == nil then return nil end
+						return string.format('%s %s %s %s', p_Via, p_Data.typeInfo.name, tostring(p_Data.instanceGuid), tostring(p_Data.partitionGuid))
+					end
+					local s_Body = s_Hits[1].rigidBody
+					local s_Key = nil
+					for _, l_Try in ipairs({
+						function() return describe(Entity(s_Body).data, 'entity') end,
+						function() return describe(s_Body.bus.data, 'bus') end,
+						function() return describe(s_Body.bus.parentRepresentative, 'busParent') end,
+						function() return describe(s_Body.bus.parent and s_Body.bus.parent.data, 'parentBus') end,
+					}) do
+						local s_Ok3, s_Text = pcall(l_Try)
+						if s_Ok3 and s_Text ~= nil then s_Key = s_Text; break end
+					end
+					s_Key = s_Key or ('unnamed ' .. tostring(s_Body and s_Body.typeInfo and s_Body.typeInfo.name))
 					local s_Seen = s_Dump.Objects[s_Key]
 					if s_Seen == nil then
 						s_Seen = { Count = 0, X = s_X, Y = s_Y, Z = s_Z }
@@ -1030,6 +1045,73 @@ function NavZones:_GroundDumpStep()
 		end
 	end
 	return false
+end
+
+---Logs every spatial entity whose world box holds one of the points (1 m margin): type, data, mesh. Tries the
+---entity type names VEXT knows for static geometry and logs how many each iterator yields.
+function NavZones:_GroundOwners(p_Points)
+	for _, l_Type in ipairs({ 'StaticModelEntity', 'ServerStaticModelEntity', 'StaticModelGroupEntity', 'ServerStaticModelGroupEntity',
+		'ClientStaticModelEntity', 'SpatialEntity', 'GameObjectEntity', 'ServerGameObjectEntity' }) do
+		local s_Count, s_Found = 0, 0
+		local s_Ok, s_Error = pcall(function()
+			local s_Iterator = EntityManager:GetIterator(l_Type)
+			local s_Entity = s_Iterator:Next()
+			while s_Entity ~= nil do
+				s_Count = s_Count + 1
+				-- by position as well: the boxes did not answer (attempt with 8557 static models, 0 holding a point)
+				local s_OkPos, s_Pos = pcall(function() return SpatialEntity(s_Entity).transform.trans end)
+				if s_OkPos and s_Pos ~= nil and l_Type == 'ServerStaticModelEntity' and math.sqrt((s_Pos.x - 260) ^ 2 + (s_Pos.z - 385) ^ 2) < 80 then
+					local s_OkD, s_Text = pcall(function()
+						local s_Data = s_Entity.data
+						local s_Mesh = ''
+						pcall(function() s_Mesh = ' mesh ' .. tostring(StaticModelEntityData(s_Data).mesh.name) end)
+						local s_Part = '?'
+						pcall(function() s_Part = tostring(s_Data.partition.name) .. ' ' .. tostring(s_Data.partition.guid) end)
+						-- the placing layer: up the entity bus, each level's representative (a ReferenceObjectData in the
+						-- partition that placed the blueprint) and its partition name
+						local s_Chain = {}
+						pcall(function()
+							local s_Bus = s_Entity.bus
+							for _ = 1, 6 do
+								if s_Bus == nil then break end
+								local s_Rep = s_Bus.parentRepresentative
+								if s_Rep ~= nil then
+									local s_RepText = tostring(s_Rep.typeInfo.name)
+									pcall(function() s_RepText = s_RepText .. '@' .. tostring(s_Rep.partition.name) end)
+									s_Chain[#s_Chain + 1] = s_RepText
+								end
+								s_Bus = s_Bus.parent
+							end
+						end)
+						s_Part = s_Part .. ' via ' .. (#s_Chain > 0 and table.concat(s_Chain, ' < ') or 'none')
+						return string.format('%s %s partition %s%s', s_Data.typeInfo.name, tostring(s_Data.instanceGuid), s_Part, s_Mesh)
+					end)
+					m_CheckLogger:Write(string.format('ground owner near the US park: at (%.1f,%.1f,%.1f): %s', s_Pos.x, s_Pos.y, s_Pos.z, s_OkD and s_Text or ('? ' .. tostring(s_Text))))
+				end
+				local s_OkBox, s_Box = pcall(function() return SpatialEntity(s_Entity).transformedAABB end)
+				if not s_OkBox and s_Count == 1 then m_CheckLogger:Write('ground owner: no box on ' .. l_Type .. ': ' .. tostring(s_Box)) end
+				if s_OkBox and s_Box ~= nil then
+					for _, l_P in ipairs(p_Points) do
+						if l_P.x >= s_Box.min.x - 1 and l_P.x <= s_Box.max.x + 1 and l_P.y >= s_Box.min.y - 1 and l_P.y <= s_Box.max.y + 1
+							and l_P.z >= s_Box.min.z - 1 and l_P.z <= s_Box.max.z + 1 then
+							s_Found = s_Found + 1
+							local s_OkD, s_Text = pcall(function()
+								local s_Data = s_Entity.data
+								local s_Mesh = ''
+								pcall(function() s_Mesh = ' mesh ' .. tostring(StaticModelEntityData(s_Data).mesh.name) end)
+								return string.format('%s %s %s%s', s_Data.typeInfo.name, tostring(s_Data.instanceGuid), tostring(s_Data.partitionGuid), s_Mesh)
+							end)
+							m_CheckLogger:Write(string.format('ground owner: (%.0f,%.1f,%.0f) in %s box (%.0f,%.1f,%.0f)-(%.0f,%.1f,%.0f): %s', l_P.x, l_P.y, l_P.z, l_Type,
+								s_Box.min.x, s_Box.min.y, s_Box.min.z, s_Box.max.x, s_Box.max.y, s_Box.max.z, s_OkD and s_Text or ('? ' .. tostring(s_Text))))
+							break
+						end
+					end
+				end
+				s_Entity = s_Iterator:Next()
+			end
+		end)
+		m_CheckLogger:Write(string.format('ground owner: iterator %s: %d entities, %d holding a point%s', l_Type, s_Count, s_Found, s_Ok and '' or (' (' .. tostring(s_Error) .. ')')))
+	end
 end
 
 function NavZones:VehicleCheckStep()
