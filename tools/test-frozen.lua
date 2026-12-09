@@ -69,4 +69,8 @@ assert(late.Killed == nil, 'not yet')
 late._FollowWayPoints = { { Position = Vec3(1, 0, 1) } }
 ai:_Frozen(state, { late }, 45)
 assert(late._FrozenAnchor == nil and late.Killed == nil, 'near its point: no route pending')
+-- a bot standing in a firefight is not frozen
+local fighter = bot('fighter', 0, 0, far); fighter._ShootPlayer = { name = 'enemy' }
+for t = 0, 60, 5 do ai:_Frozen(state, { fighter }, t) end
+assert(fighter.Killed == nil and fighter._FrozenAnchor == nil, 'shooting bots are left alone')
 print('PASS: frozen member respawned, moving/idle/riding left alone, jitter counts as frozen')

@@ -1229,7 +1229,9 @@ function SquadLeaderAI:_Frozen(p_State, p_Alive, p_Now)
 	for _, l_Bot in ipairs(p_Alive) do
 		local s_Next = l_Bot._FollowWayPoints and l_Bot._FollowWayPoints[1]
 		local s_Pos = _Pos(l_Bot)
-		local s_Pending = s_Next ~= nil and s_Next.Position ~= nil and not _InVehicle(l_Bot) and _Flat(s_Pos, s_Next.Position) > 3.0
+		-- a bot in a firefight stands and shoots on purpose (the first respawn hit a leader with 3 targets)
+		local s_Fighting = l_Bot._ShootPlayer ~= nil or (g_BotStates ~= nil and l_Bot.m_ActiveState == g_BotStates.States.Attacking)
+		local s_Pending = s_Next ~= nil and s_Next.Position ~= nil and not _InVehicle(l_Bot) and not s_Fighting and _Flat(s_Pos, s_Next.Position) > 3.0
 		local s_Anchor = l_Bot._FrozenAnchor
 		if not s_Pending then
 			l_Bot._FrozenAnchor = nil
