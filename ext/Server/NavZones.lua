@@ -962,7 +962,7 @@ function NavZones:_GroundDumpStep()
 		end
 		if s_X0 == math.huge then self._GroundDumpDone = true; return true end
 		s_Dump = { X0 = math.floor(s_X0 / GROUND_DUMP_STEP) * GROUND_DUMP_STEP, Z0 = math.floor(s_Z0 / GROUND_DUMP_STEP) * GROUND_DUMP_STEP,
-			X1 = s_X1, Z1 = s_Z1, I = 0, J = 0, Line = {}, Cells = 0, Since = SharedUtils:GetTime() }
+			X1 = s_X1, Z1 = s_Z1, I = 0, J = 0, Line = {}, Cells = 0, Since = SharedUtils:GetTime(), Objects = {} }
 		self._GroundDump = s_Dump
 		m_CheckLogger:Write(string.format('ground truth: grid %.0f m from (%.0f,%.0f) to (%.0f,%.0f)', GROUND_DUMP_STEP, s_Dump.X0, s_Dump.Z0, s_Dump.X1, s_Dump.Z1))
 	end
@@ -978,7 +978,13 @@ function NavZones:_GroundDumpStep()
 		local s_Z = s_Dump.Z0 + s_Dump.J * GROUND_DUMP_STEP
 		if s_Z > s_Dump.Z1 then
 			if #s_Dump.Line > 0 then m_CheckLogger:Write('ground truth: ' .. table.concat(s_Dump.Line, ' ')) end
-			m_CheckLogger:Write(string.format('ground truth done: %d cells, %.1f s', s_Dump.Cells, SharedUtils:GetTime() - s_Dump.Since))
+			local s_List = {}
+			for l_Key, l_Seen in pairs(s_Dump.Objects) do s_List[#s_List + 1] = { Key = l_Key, Seen = l_Seen } end
+			table.sort(s_List, function(p_A, p_B) return p_A.Seen.Count > p_B.Seen.Count end)
+			for _, l_Item in ipairs(s_List) do
+				m_CheckLogger:Write(string.format('ground truth object: %s cells %d first at (%.0f,%.1f,%.0f)', l_Item.Key, l_Item.Seen.Count, l_Item.Seen.X, l_Item.Seen.Y, l_Item.Seen.Z))
+			end
+			m_CheckLogger:Write(string.format('ground truth done: %d cells, %d objects, %.1f s', s_Dump.Cells, #s_List, SharedUtils:GetTime() - s_Dump.Since))
 			self._GroundDumpDone = true
 			return true
 		end
@@ -990,6 +996,21 @@ function NavZones:_GroundDumpStep()
 			local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(Vec3(s_X, 400.0, s_Z), Vec3(s_X, 50.0, s_Z), 1, 0, s_Flags) end)
 			if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then
 				local s_Kind, s_Y = kind(s_Hits[1]), s_Hits[1].position.y
+				if s_Kind ~= 'T' then
+					-- which object it is: the hit body's data container, resolved offline against the guid dictionary
+					-- (the US vehicle park on XP1_001 is a static pad no offline source carries)
+					local s_IdOk, s_Id = pcall(function()
+						local s_Data = s_Hits[1].rigidBody.data
+						return string.format('%s %s %s', s_Data.typeInfo.name, tostring(s_Data.instanceGuid), tostring(s_Data.partitionGuid))
+					end)
+					local s_Key = s_IdOk and s_Id or ('?' .. tostring(s_Id))
+					local s_Seen = s_Dump.Objects[s_Key]
+					if s_Seen == nil then
+						s_Seen = { Count = 0, X = s_X, Y = s_Y, Z = s_Z }
+						s_Dump.Objects[s_Key] = s_Seen
+					end
+					s_Seen.Count = s_Seen.Count + 1
+				end
 				local s_Entry = string.format('%.0f,%.0f,%s,%.2f', s_X, s_Z, s_Kind, s_Y)
 				if s_Kind ~= 'T' then
 					local s_From = s_Y - 0.3
