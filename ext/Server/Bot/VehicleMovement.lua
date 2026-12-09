@@ -665,7 +665,15 @@ function VehicleMovement:UpdateSpeedOfMovementVehicle(p_DeltaTime, p_Bot, p_Atta
 
 		-- Movent speed.
 		if p_Bot.m_ActiveSpeedValue == BotMoveSpeeds.Backwards then
-			p_Bot:_SetInput(EntryInputActionEnum.EIABrake, -s_SpeedVal)
+			-- A car reverses on the brake axis; armour (tank, IFV, AA, amtrac) sat at 0.0 m/s with brake 0.7 and
+			-- reversed only on a negative throttle (XP1_001 LAV-25 / BTR, measured).
+			if m_Vehicles:IsVehicleType(p_Bot.m_ActiveVehicle, VehicleTypes.Tank) or m_Vehicles:IsVehicleType(p_Bot.m_ActiveVehicle, VehicleTypes.IFV)
+				or m_Vehicles:IsVehicleType(p_Bot.m_ActiveVehicle, VehicleTypes.AntiAir) or m_Vehicles:IsVehicleType(p_Bot.m_ActiveVehicle, VehicleTypes.AMTRAC) then
+				p_Bot:_SetInput(EntryInputActionEnum.EIAThrottle, s_SpeedVal)
+				p_Bot:_SetInput(EntryInputActionEnum.EIABrake, -s_SpeedVal)
+			else
+				p_Bot:_SetInput(EntryInputActionEnum.EIABrake, -s_SpeedVal)
+			end
 		elseif p_Bot.m_ActiveSpeedValue ~= BotMoveSpeeds.NoMovement then
 			p_Bot._BrakeTimer = 0.7
 			p_Bot:_SetInput(EntryInputActionEnum.EIAThrottle, s_SpeedVal)
