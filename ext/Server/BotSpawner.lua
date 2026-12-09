@@ -2165,8 +2165,9 @@ function BotSpawner:_GetSquadToJoin(p_TeamId)
 	if Globals.IsSdm or Globals.IsSquadRush then
 		return SquadId.Squad1
 	else
+		local s_Size = Registry.BOT_SPAWN.SQUAD_SIZE or 4
 		for l_SquadId = 1, SquadId.SquadIdCount - 1 do -- for i = 9, SquadId.SquadIdCount - 1 do -- first 8 squads for real players.
-			if TeamSquadManager:GetSquadPlayerCount(p_TeamId, l_SquadId) < 4 then
+			if TeamSquadManager:GetSquadPlayerCount(p_TeamId, l_SquadId) < s_Size then
 				return l_SquadId
 			end
 		end

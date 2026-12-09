@@ -387,6 +387,9 @@ Registry = {
 	BOT_SPAWN = {
 		-- Spawn the bots with no human on the server (bots-only matches). The same effect as DEBUG_BRIDGE, without its traffic.
 		BOTS_WITHOUT_PLAYERS = false,
+		-- Bots per squad before the next squad opens. 4 is vanilla BF3's squad; RealityMod squads take 8, and its
+		-- servers set 7 (a seat left for a human squad leader): at 4, 100 bots made 9 squads of 4 a side.
+		SQUAD_SIZE = 4,
 		-- use new bots for every rounds or keep old ones
 		KEEP_BOTS_ON_NEW_ROUND = true,
 		-- Time between a level loading and the first bot spawning.
