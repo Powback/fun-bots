@@ -746,6 +746,22 @@ function NavZones:VehicleCheckStep()
 		if s_Item == nil then
 			self._VehicleCheckDone = true
 			_ComputeParts(s_Mesh)
+			-- An edge only a flank ray hit is narrow, not blocked. Where it was the only link between two parts
+			-- (a base gate, a bridge mouth) it comes back: narrow beats unreachable (US main lost every route
+			-- to the city at 2.5 m flanks; the T-90 crew that reached its stand-off had passed such a gate).
+			local s_Restored = 0
+			for _, l_Item in ipairs(s_Check.FlankOnly or {}) do
+				if s_Mesh.Part[l_Item.A] ~= s_Mesh.Part[l_Item.B] then
+					for _, l_Pair in ipairs({ { l_Item.A, l_Item.B }, { l_Item.B, l_Item.A } }) do
+						for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
+							if l_Edge.To == l_Pair[2] then l_Edge.Removed = false; l_Edge.Narrow = true end
+						end
+					end
+					s_Restored = s_Restored + 1
+					_ComputeParts(s_Mesh)
+				end
+			end
+			s_Check.Restored = s_Restored
 			-- ground truth for the heights: a ray down through every vehicle point; the mesh height is the bake's
 			-- floor, the hit is the engine's. Where they differ by more than 1.5 m the bake saw other ground (XP1_001
 			-- US main: vehicles stood 5 m above the mesh, the bake's terrain tiles there carry no height samples).
@@ -777,8 +793,8 @@ function NavZones:VehicleCheckStep()
 			for l_Kind, l_Count in pairs(s_Check.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
 			for l_Band, l_Count in pairs(s_Check.Heights) do s_HeightList[#s_HeightList + 1] = l_Band .. ' ' .. l_Count end
 			table.sort(s_KindList); table.sort(s_HeightList)
-			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces (%d ray segments, %.1f s); by body: %s; hit height above the ray start: %s',
-				s_Check.Blocked, #s_Check.Edges, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since, table.concat(s_KindList, ', '), table.concat(s_HeightList, ', ')))
+			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces, %d narrow ones restored as the only link between parts (%d ray segments, %.1f s); by body: %s; hit height above the ray start: %s',
+				s_Check.Blocked, #s_Check.Edges, s_Check.Restored or 0, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since, table.concat(s_KindList, ', '), table.concat(s_HeightList, ', ')))
 			return true
 		end
 		local s_A, s_B = s_Points[s_Item.A], s_Points[s_Item.B]
@@ -786,6 +802,7 @@ function NavZones:VehicleCheckStep()
 		for _, l_Corner in ipairs(s_Item.Edge.Corners or {}) do s_Chain[#s_Chain + 1] = l_Corner end
 		s_Chain[#s_Chain + 1] = Vec3(s_B.X, s_B.Y, s_B.Z)
 		local s_Kind, s_Where = nil, nil
+		local s_CentreHit = false
 		for l_Index = 1, #s_Chain - 1 do
 			local s_A, s_B = s_Chain[l_Index], s_Chain[l_Index + 1]
 			-- three rays: the centre line and the vehicle's two flanks (VEHICLE_HALF_WIDTH to each side), so a
@@ -801,7 +818,10 @@ function NavZones:VehicleCheckStep()
 				local s_Ok, s_Hits = pcall(function() return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, s_Flags) end)
 				if s_Ok then
 					s_Kind, s_Where = _StaticWallHit(s_Hits)
-					if s_Kind ~= nil then break end
+					if s_Kind ~= nil then
+						s_CentreHit = (l_Side == 0)
+						break
+					end
 				end
 			end
 			if s_Kind ~= nil then break end
@@ -809,6 +829,10 @@ function NavZones:VehicleCheckStep()
 		if s_Kind ~= nil then
 			s_Check.Blocked = s_Check.Blocked + 1
 			s_Check.Kinds[s_Kind] = (s_Check.Kinds[s_Kind] or 0) + 1
+			if not s_CentreHit then
+				s_Check.FlankOnly = s_Check.FlankOnly or {}
+				s_Check.FlankOnly[#s_Check.FlankOnly + 1] = s_Item
+			end
 			if s_Where ~= nil then
 				-- how far above the segment's own ground the face was hit: a kerb reads < 0.5 m, a wall > 1 m
 				local s_Dy = s_Where.y - (s_Chain[1].y + VEHICLE_RAY_HEIGHT)
