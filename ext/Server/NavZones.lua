@@ -734,7 +734,7 @@ function NavZones:VehicleCheckStep()
 				if l_A < l_Edge.To then s_List[#s_List + 1] = { A = l_A, B = l_Edge.To, Edge = l_Edge } end
 			end
 		end
-		self._VehicleCheck = { Index = 1, Edges = s_List, Blocked = 0, Segments = 0, Since = SharedUtils:GetTime() }
+		self._VehicleCheck = { Index = 1, Edges = s_List, Blocked = 0, Segments = 0, Since = SharedUtils:GetTime(), Kinds = {}, Heights = {} }
 	end
 	local s_Check = self._VehicleCheck
 	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
@@ -745,8 +745,12 @@ function NavZones:VehicleCheckStep()
 		if s_Item == nil then
 			self._VehicleCheckDone = true
 			_ComputeParts(s_Mesh)
-			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces (%d ray segments, %.1f s)',
-				s_Check.Blocked, #s_Check.Edges, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since))
+			local s_KindList, s_HeightList = {}, {}
+			for l_Kind, l_Count in pairs(s_Check.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
+			for l_Band, l_Count in pairs(s_Check.Heights) do s_HeightList[#s_HeightList + 1] = l_Band .. ' ' .. l_Count end
+			table.sort(s_KindList); table.sort(s_HeightList)
+			m_CheckLogger:Write(string.format('vehicle mesh checked in-engine: %d of %d edges blocked by static faces (%d ray segments, %.1f s); by body: %s; hit height above the ray start: %s',
+				s_Check.Blocked, #s_Check.Edges, s_Check.Segments, SharedUtils:GetTime() - s_Check.Since, table.concat(s_KindList, ', '), table.concat(s_HeightList, ', ')))
 			return true
 		end
 		local s_A, s_B = s_Points[s_Item.A], s_Points[s_Item.B]
@@ -767,6 +771,13 @@ function NavZones:VehicleCheckStep()
 		end
 		if s_Kind ~= nil then
 			s_Check.Blocked = s_Check.Blocked + 1
+			s_Check.Kinds[s_Kind] = (s_Check.Kinds[s_Kind] or 0) + 1
+			if s_Where ~= nil then
+				-- how far above the segment's own ground the face was hit: a kerb reads < 0.5 m, a wall > 1 m
+				local s_Dy = s_Where.y - (s_Chain[1].y + VEHICLE_RAY_HEIGHT)
+				local s_Band = s_Dy < -0.5 and 'below' or (s_Dy < 0.5 and 'level' or (s_Dy < 1.5 and '+0.5..1.5' or 'above'))
+				s_Check.Heights[s_Band] = (s_Check.Heights[s_Band] or 0) + 1
+			end
 			for _, l_Pair in ipairs({ { s_Item.A, s_Item.B }, { s_Item.B, s_Item.A } }) do
 				for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Pair[1]] or {}) do
 					if l_Edge.To == l_Pair[2] then l_Edge.Removed = true end
