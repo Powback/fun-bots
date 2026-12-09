@@ -485,7 +485,13 @@ end
 
 function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 	-- the live engine's verdict on the vehicle mesh, a few hundred rays per pass until it is done
-	pcall(function() m_NavZones:VehicleCheckStep() end)
+	if not self.m_VehicleCheckFailed then
+		local s_Ok, s_Error = pcall(function() return m_NavZones:VehicleCheckStep() end)
+		if not s_Ok then
+			self.m_VehicleCheckFailed = true
+			m_Logger:Write('vehicle mesh check failed: ' .. tostring(s_Error))
+		end
+	end
 	self:_StartPending()
 	local s_Now = m_Utilities:GetTime()
 	if s_Now < self.m_NextUpdate then return end
