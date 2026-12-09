@@ -728,7 +728,7 @@ local VEHICLE_WALL_SCAN = {
 local VEHICLE_WALL_SCAN_STEP = 2.0
 local VEHICLE_WALL_SCAN_PER_CALL = 100
 
-local VEHICLE_STEP_MAX = 0.8   -- a height step between an edge's ends above this is probed at the midpoint (wall top vs ramp)
+local VEHICLE_STEP_MAX = 1.5   -- a height step between an edge's ends above this gets the low horizontal ray (a wall top; the US spawn bay sits 2 m under its exit and is driven)
 local VEHICLE_GRADE_MAX = 0.6  -- rise over run above this is never driven (the bake's VEHICLE_GRADE)
 local VEHICLE_NARROW_HALF_WIDTH = 1.2 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide; 1.6 cut the spawn bays the vehicles stand in)
 -- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
