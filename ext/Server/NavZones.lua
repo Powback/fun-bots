@@ -729,7 +729,9 @@ local VEHICLE_WALL_SCAN_STEP = 2.0
 local VEHICLE_WALL_SCAN_PER_CALL = 100
 
 local VEHICLE_STEP_MAX = 1.5   -- a height step between an edge's ends above this gets the low horizontal ray (a wall top; the US spawn bay sits 2 m under its exit and is driven)
-local VEHICLE_GRADE_MAX = 0.6  -- rise over run above this is never driven (the bake's VEHICLE_GRADE)
+local VEHICLE_GRADE_MAX = 0.85 -- rise over run above this (40 degrees) is never driven. Was 0.6, the bake's per-cell grade: it cut the
+                               -- sunken highway's banks on XP1_001 (5 m over 9-11 m), the only way from the US side into the city.
+                               -- A retaining wall is caught by the step ray instead, whatever the grade.
 local VEHICLE_NARROW_HALF_WIDTH = 1.0 -- a flank-only hit at 2.5 m is re-rayed at this width before it is restored (a Humvee is 2.3 m wide and brushes through; 1.6 cut the spawn bays, 1.2 the RU park's container chicane)
 -- every blocked edge whose midpoint lies in this box is logged with its body, hit point and which ray hit:
 -- the US vehicle park's exit on XP1_001 was removed by the check and no summary line said why. {x0, z0, x1, z1}
@@ -1141,7 +1143,8 @@ function NavZones:VehicleCheckStep()
 			-- segments under 3 m (a corner on a kerb) turn height noise into a grade: judged over 3 m at least
 			if s_Dy / math.max(3.0, s_Flat) > VEHICLE_GRADE_MAX then
 				s_Kind, s_Where = 'step (grade)', Vec3((s_P.x + s_Q.x) / 2, math.max(s_P.y, s_Q.y), (s_P.z + s_Q.z) / 2)
-			elseif s_Dy > VEHICLE_STEP_MAX and s_Flat >= 3.0 then
+			end
+			if s_Kind == nil and s_Dy > VEHICLE_STEP_MAX and s_Flat >= 3.0 then
 				-- a horizontal ray at the lower end's height along the segment: it meets a step's face (a wall
 				-- top, a kerb over 0.8 m) and passes over a ramp's surface (|normal.y| >= 0.6 is no face). A
 				-- midpoint probe cannot do this: the engine answers one surface per ray and lands on the
