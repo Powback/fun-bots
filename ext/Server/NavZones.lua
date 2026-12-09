@@ -732,6 +732,10 @@ local VEHICLE_WALL_NORMAL_Y = 0.6
 local VERIFY_PER_CALL = 200
 local VERIFY_HEIGHT_TOLERANCE = 1.0 -- a point more than this off the engine's ground is a disagreement
 local VERIFY_REPORT_LINES = 40
+-- the bake's cover directions as unit vectors (bit b = 45 degree steps from +x toward +z); declared before the
+-- verifier that uses them (after it, Lua read a nil global and the whole check failed in attempt 42)
+-- the bake's cover directions as unit vectors (bit b)
+local COVER_DIRS = { { 1, 0 }, { 0.7071, 0.7071 }, { 0, 1 }, { -0.7071, 0.7071 }, { -1, 0 }, { -0.7071, -0.7071 }, { 0, -1 }, { 0.7071, -0.7071 } }
 
 -- Ground truth for a base: after the edge check, every 2 m cell of these boxes is probed for the ground and
 -- rayed 2 m along +x and +z at VEHICLE_RAY_HEIGHT; the hit points are logged ('vehicle wall scan: x,z ...') and
@@ -1287,8 +1291,6 @@ function NavZones:ClassParts(p_Mesh, p_ClassBit)
 	return s_Part
 end
 
--- the bake's cover directions as unit vectors (bit b)
-local COVER_DIRS = { { 1, 0 }, { 0.7071, 0.7071 }, { 0, 1 }, { -0.7071, 0.7071 }, { -1, 0 }, { -0.7071, -0.7071 }, { 0, -1 }, { 0.7071, -0.7071 } }
 
 ---Is a mesh point covered from a threat? The direction from the point to the threat, in the bake's 8 sectors.
 ---@param p_Point table a mesh point
