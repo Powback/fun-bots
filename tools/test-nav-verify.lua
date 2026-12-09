@@ -55,4 +55,9 @@ assert(line('nav verify walk heights: 1 of 2 points'), tostring(line('nav verify
 assert(line('nav verify vehicle heights: 2 of 6 points'), tostring(line('nav verify vehicle heights')))
 assert(line('nav verify vehicle edges: 1 of 3 meet a static face'), tostring(line('nav verify vehicle edges')))
 assert(line('nav verify blocked edges: 5,0,Sc'), tostring(line('nav verify blocked edges')))
-print('PASS: verification reports heights and blocked edges, ignores dynamic bodies, changes nothing')
+-- directional cover: bit 0 = +x HIGH, bit 2 = +z LOW
+local pt = { X = 0, Z = 0, CoverLow = 4, CoverHigh = 1 }
+assert(nz:CoveredFrom(pt, Vec3(10, 0, 1), true), 'a threat at +x: high cover counts standing')
+assert(not nz:CoveredFrom(pt, Vec3(0, 0, 10), true) and nz:CoveredFrom(pt, Vec3(0, 0, 10), false), 'a threat at +z: low cover only when crouched')
+assert(not nz:CoveredFrom(pt, Vec3(-10, 0, 0), false), 'no cover toward -x')
+print('PASS: verification reports heights and blocked edges, ignores dynamic bodies, changes nothing; cover directions')

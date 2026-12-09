@@ -367,6 +367,10 @@ local function _ParseMesh(p_Data)
 			Clearance = tonumber(l_Point[4]) or 0,
 			Cover = math.floor(tonumber(l_Point[5]) or 0),
 			Flags = math.floor(tonumber(l_Point[6]) or 0),
+			-- directional cover (bake rm12+): bit b = direction b, 45 degree steps from +x toward +z;
+			-- LOW hides a crouching soldier, HIGH a standing one. Older bakes: both 0.
+			CoverLow = math.floor(tonumber(l_Point[7]) or 0),
+			CoverHigh = math.floor(tonumber(l_Point[8]) or 0),
 		}
 		s_Mesh.Neighbours[l_Index] = {}
 	end
@@ -1046,7 +1050,7 @@ function NavZones:_VerifyStep()
 			local s_Mesh = s_V.Stage == 'walk' and self._Mesh or self._VehicleMesh
 			local s_P = s_Mesh and s_Mesh.Points[s_V.Index] or nil
 			if s_P == nil then
-				s_V.Stage = s_V.Stage == 'walk' and 'vehicle' or 'edges'
+				s_V.Stage = s_V.Stage == 'walk' and 'cover' or 'edges'
 				s_V.Index = 1
 			else
 				s_Budget = s_Budget - 1
@@ -1074,6 +1078,40 @@ function NavZones:_VerifyStep()
 						s_V.Off[s_Stage] = s_V.Off[s_Stage] + 1
 						local s_W = s_V.Worst[s_Stage]
 						if #s_W < VERIFY_REPORT_LINES then s_W[#s_W + 1] = string.format('(%.0f,%.0f,%.0f)%+.1f', s_P.X, s_P.Y, s_P.Z, s_Dy) end
+					end
+				end
+			end
+		elseif s_V.Stage == 'cover' then
+			-- the bake's directional cover against the engine: from every walk point with a mask, per masked
+			-- direction a ray 1.8 m out; HIGH needs a face at 1.4 m, LOW a face at 0.5 m and none at 1.7 m
+			local s_P = self._Mesh and self._Mesh.Points[s_V.Index] or nil
+			if s_P == nil then
+				s_V.Stage = 'vehicle'
+				s_V.Index = 1
+			else
+				s_V.Index = s_V.Index + 1
+				s_V.CoverAgree = s_V.CoverAgree or 0
+				s_V.CoverWrong = s_V.CoverWrong or 0
+				s_V.CoverFirst = s_V.CoverFirst or {}
+				for l_Bit = 0, 7 do
+					local s_High = ((s_P.CoverHigh or 0) & (1 << l_Bit)) ~= 0
+					local s_Low = ((s_P.CoverLow or 0) & (1 << l_Bit)) ~= 0
+					if s_High or s_Low then
+						local s_D = COVER_DIRS[l_Bit + 1]
+						local function face(p_H)
+							s_Budget = s_Budget - 1
+							local s_Ok, s_Hits = pcall(function()
+								return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + p_H, s_P.Z), Vec3(s_P.X + s_D[1] * 1.8, s_P.Y + p_H, s_P.Z + s_D[2] * 1.8), 1, 0, s_Flags)
+							end)
+							return s_Ok and s_Hits ~= nil and #s_Hits > 0
+						end
+						local s_Ok = s_High and face(1.4) or (s_Low and face(0.5) and not face(1.7))
+						if s_Ok then s_V.CoverAgree = s_V.CoverAgree + 1 else
+							s_V.CoverWrong = s_V.CoverWrong + 1
+							if #s_V.CoverFirst < VERIFY_REPORT_LINES then
+								s_V.CoverFirst[#s_V.CoverFirst + 1] = string.format('(%.0f,%.0f,%.0f)b%d%s', s_P.X, s_P.Y, s_P.Z, l_Bit, s_High and 'H' or 'L')
+							end
+						end
 					end
 				end
 			end
@@ -1110,6 +1148,8 @@ function NavZones:_VerifyStep()
 				m_CheckLogger:Write(string.format('nav verify %s heights: %d of %d points more than %.1f m off the engine ground; first: %s', l_Stage,
 					s_V.Off[l_Stage], s_V.Probed[l_Stage], VERIFY_HEIGHT_TOLERANCE, table.concat(s_V.Worst[l_Stage], ' ')))
 			end
+			m_CheckLogger:Write(string.format('nav verify cover directions: %d agree, %d disagree with the engine; first: %s',
+				s_V.CoverAgree or 0, s_V.CoverWrong or 0, table.concat(s_V.CoverFirst or {}, ' ')))
 			local s_KindList = {}
 			for l_Kind, l_Count in pairs(s_V.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
 			table.sort(s_KindList)
@@ -1243,6 +1283,22 @@ function NavZones:ClassParts(p_Mesh, p_ClassBit)
 	end
 	p_Mesh.ClassParts[p_ClassBit] = { Topology = self._Topology, Part = s_Part }
 	return s_Part
+end
+
+-- the bake's cover directions as unit vectors (bit b)
+local COVER_DIRS = { { 1, 0 }, { 0.7071, 0.7071 }, { 0, 1 }, { -0.7071, 0.7071 }, { -1, 0 }, { -0.7071, -0.7071 }, { 0, -1 }, { 0.7071, -0.7071 } }
+
+---Is a mesh point covered from a threat? The direction from the point to the threat, in the bake's 8 sectors.
+---@param p_Point table a mesh point
+---@param p_Threat Vec3
+---@param p_Standing boolean true: only HIGH cover counts; false (crouched): LOW or HIGH
+---@return boolean
+function NavZones:CoveredFrom(p_Point, p_Threat, p_Standing)
+	local s_DX, s_DZ = p_Threat.x - p_Point.X, p_Threat.z - p_Point.Z
+	if s_DX == 0 and s_DZ == 0 then return false end
+	local s_Bit = math.floor(math.atan(s_DZ, s_DX) / (math.pi / 4) + 0.5) % 8
+	local s_Mask = p_Standing and (p_Point.CoverHigh or 0) or ((p_Point.CoverLow or 0) | (p_Point.CoverHigh or 0))
+	return (s_Mask & (1 << s_Bit)) ~= 0
 end
 
 function NavZones:GetVehicleMesh()
