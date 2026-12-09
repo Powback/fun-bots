@@ -944,15 +944,36 @@ function NavZones:VehicleCheckStep()
 		while s_Budget > 0 do
 			local s_P = s_Points[s_Check.HeightIndex]
 			if s_P == nil then
-				-- the corners: each probed on its own (a corner on a kerb is not at its endpoints' height)
+				-- The engine answers one surface per ray, so a point standing on a roof, a HESCO or a wall was
+				-- lifted onto it (attempt 22: a point 6 m above every neighbour, 966 'wall top' steps). A point
+				-- more than 1.5 m above the median of its neighbours is pulled down to that median; the rays
+				-- at 0.5 m then meet the object's side and judge the edges.
+				local s_Lowered = 0
+				local s_New = {}
+				for l_Index = 1, #s_Points do
+					local s_Heights = {}
+					for _, l_Edge in ipairs(s_Mesh.Neighbours[l_Index] or {}) do s_Heights[#s_Heights + 1] = s_Points[l_Edge.To].Y end
+					if #s_Heights >= 2 then
+						table.sort(s_Heights)
+						local s_Median = s_Heights[math.ceil(#s_Heights / 2)]
+						if s_Points[l_Index].Y - s_Median > 1.5 then s_New[l_Index] = s_Median end
+					end
+				end
+				for l_Index, l_Y in pairs(s_New) do
+					s_Lowered = s_Lowered + 1
+					s_Points[l_Index].Y = l_Y
+					s_Points[l_Index].Position = Vec3(s_Points[l_Index].X, l_Y, s_Points[l_Index].Z)
+				end
+				-- the corners follow their endpoints (probing each made kerb noise into steps)
 				for _, l_Item in ipairs(s_Check.Edges) do
-					for _, l_Corner in ipairs(l_Item.Edge.Corners or {}) do
-						local s_Y = _GroundUnder(l_Corner.x, l_Corner.y, l_Corner.z, s_Flags)
-						if s_Y ~= nil then l_Corner.y = s_Y end
+					local s_Corners = l_Item.Edge.Corners or {}
+					local s_A, s_B = s_Points[l_Item.A], s_Points[l_Item.B]
+					for l_Index, l_Corner in ipairs(s_Corners) do
+						l_Corner.y = s_A.Y + (s_B.Y - s_A.Y) * l_Index / (#s_Corners + 1)
 					end
 				end
 				s_Check.HeightsDone = true
-				m_CheckLogger:Write(string.format('vehicle mesh heights: %d of %d points moved to the engine ground (> 0.5 m) before the edge check', s_Check.Snapped, #s_Points))
+				m_CheckLogger:Write(string.format('vehicle mesh heights: %d of %d points moved to the engine ground (> 0.5 m), %d of them pulled down to their neighbours (on an object), before the edge check', s_Check.Snapped, #s_Points, s_Lowered))
 				break
 			end
 			s_Budget = s_Budget - 1
@@ -1085,7 +1106,8 @@ function NavZones:VehicleCheckStep()
 				local s_MidY = _GroundUnder((s_P.x + s_Q.x) / 2, (s_P.y + s_Q.y) / 2, (s_P.z + s_Q.z) / 2, s_Flags)
 				if s_MidY ~= nil then
 					local s_Linear = (s_P.y + s_Q.y) / 2
-					if math.abs(s_MidY - s_Linear) > WALK_MID_SHARE * s_Dy / 2 then
+					-- a 0.5 m floor: a kerb bump on a 1 m rise is not a wall
+					if math.abs(s_MidY - s_Linear) > math.max(0.5, WALK_MID_SHARE * s_Dy / 2) then
 						s_Kind, s_Where = 'step (wall top)', Vec3((s_P.x + s_Q.x) / 2, s_MidY, (s_P.z + s_Q.z) / 2)
 					end
 				end
