@@ -1111,27 +1111,44 @@ function NavZones:_VerifyStep()
 					local s_High = ((s_P.CoverHigh or 0) & (1 << l_Bit)) ~= 0
 					local s_Low = ((s_P.CoverLow or 0) & (1 << l_Bit)) ~= 0
 					local s_D = COVER_DIRS[l_Bit + 1]
+					-- the hit: nil, or its body kind letter and distance ('S1.2'), so a disagreement names what the engine has
 					local function face(p_H, p_Reach)
 						s_Budget = s_Budget - 1
 						local s_Ok, s_Hits = pcall(function()
 							return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + p_H, s_P.Z), Vec3(s_P.X + s_D[1] * p_Reach, s_P.Y + p_H, s_P.Z + s_D[2] * p_Reach), 1, 0, s_Flags)
 						end)
-						return s_Ok and s_Hits ~= nil and #s_Hits > 0
+						if not (s_Ok and s_Hits ~= nil and #s_Hits > 0) then return nil end
+						local s_Hit = s_Hits[1]
+						local s_NOk, s_Name = pcall(function() return s_Hit.rigidBody and s_Hit.rigidBody.typeInfo.name or 'Terrain' end)
+						s_Name = s_NOk and tostring(s_Name) or '?'
+						local s_Kind = (s_Name:find('Terrain') and 'T') or (s_Name:find('Static') and 'S') or (s_Name:find('Group') and 'G')
+							or (s_Name:find('Breakable') and 'B') or (s_Name:find('Dynamic') and 'D') or '?'
+						local s_Dist = s_Hit.position and math.sqrt((s_Hit.position.x - s_P.X) ^ 2 + (s_Hit.position.z - s_P.Z) ^ 2) or -1
+						return string.format('%s%.1f', s_Kind, s_Dist)
 					end
 					if s_High or s_Low then
-						local s_Ok = s_High and face(1.4, COVER_HIT) or (s_Low and face(0.5, COVER_HIT) and not face(1.7, COVER_CLEAR))
-						if s_Ok then s_V.CoverAgree = s_V.CoverAgree + 1 else
+						local s_Why
+						if s_High then
+							s_Why = face(1.4, COVER_HIT) == nil and 'none' or nil
+						else
+							local s_Top = face(1.7, COVER_CLEAR)
+							s_Why = face(0.5, COVER_HIT) == nil and 'none' or (s_Top and ('top' .. s_Top) or nil)
+						end
+						if s_Why == nil then s_V.CoverAgree = s_V.CoverAgree + 1 else
 							s_V.CoverWrong = s_V.CoverWrong + 1
 							if #s_V.CoverFirst < VERIFY_REPORT_LINES then
-								s_V.CoverFirst[#s_V.CoverFirst + 1] = string.format('(%.0f,%.0f,%.0f)b%d%s', s_P.X, s_P.Y, s_P.Z, l_Bit, s_High and 'H' or 'L')
+								s_V.CoverFirst[#s_V.CoverFirst + 1] = string.format('(%.0f,%.0f,%.0f)b%d%s:%s', s_P.X, s_P.Y, s_P.Z, l_Bit, s_High and 'H' or 'L', s_Why)
 							end
 						end
 					elseif s_Sampled then
 						s_V.CoverSampled = s_V.CoverSampled + 1
-						if face(1.4, COVER_HIT) then
+						local s_Hit = face(1.4, COVER_HIT)
+						if s_Hit ~= nil then
 							s_V.CoverMissed = s_V.CoverMissed + 1
+							s_V.MissedKinds = s_V.MissedKinds or {}
+							s_V.MissedKinds[s_Hit:sub(1, 1)] = (s_V.MissedKinds[s_Hit:sub(1, 1)] or 0) + 1
 							if #s_V.MissedFirst < VERIFY_REPORT_LINES then
-								s_V.MissedFirst[#s_V.MissedFirst + 1] = string.format('(%.0f,%.0f,%.0f)b%d', s_P.X, s_P.Y, s_P.Z, l_Bit)
+								s_V.MissedFirst[#s_V.MissedFirst + 1] = string.format('(%.0f,%.0f,%.0f)b%d:%s', s_P.X, s_P.Y, s_P.Z, l_Bit, s_Hit)
 							end
 						end
 					end
@@ -1172,8 +1189,11 @@ function NavZones:_VerifyStep()
 			end
 			m_CheckLogger:Write(string.format('nav verify cover directions: %d agree, %d disagree with the engine; first: %s',
 				s_V.CoverAgree or 0, s_V.CoverWrong or 0, table.concat(s_V.CoverFirst or {}, ' ')))
-			m_CheckLogger:Write(string.format('nav verify cover missed: %d of %d sampled unmasked directions have HIGH cover in the engine; first: %s',
-				s_V.CoverMissed or 0, s_V.CoverSampled or 0, table.concat(s_V.MissedFirst or {}, ' ')))
+			local s_MK = {}
+			for l_K, l_N in pairs(s_V.MissedKinds or {}) do s_MK[#s_MK + 1] = l_K .. ' ' .. l_N end
+			table.sort(s_MK)
+			m_CheckLogger:Write(string.format('nav verify cover missed: %d of %d sampled unmasked directions have HIGH cover in the engine (by body: %s); first: %s',
+				s_V.CoverMissed or 0, s_V.CoverSampled or 0, table.concat(s_MK, ', '), table.concat(s_V.MissedFirst or {}, ' ')))
 			local s_KindList = {}
 			for l_Kind, l_Count in pairs(s_V.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
 			table.sort(s_KindList)
