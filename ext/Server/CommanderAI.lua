@@ -31,7 +31,7 @@ local ATTACK_SHARE = 0.6      -- share of the squads that attack
 local FOB_BEHIND = 140.0      -- metres behind the attacked flag (towards the defended one) for a FOB
 local FOB_MIN_SQUADS = 4      -- squads needed before one runs logistics
 local ARMOUR_MIN_SQUADS = 3   -- squads needed before one becomes an armour crew
-local ARMOUR_SQUADS = 1       -- armour crews per team (one key each)
+local ARMOUR_SQUADS = 2       -- armour crews per team at most (one key each: the IFV and the tank)
 
 function CommanderAI:__init()
 	self.m_State = nil
@@ -190,11 +190,13 @@ end
 ---remains. Returns squadId -> vehicle name.
 function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 	local s_Plan, s_Count = {}, 0
+	-- one crew from three squads, two from five: infantry must remain the larger part
+	local s_Cap = math.min(ARMOUR_SQUADS, math.max(0, (#p_Squads - 1) // 2))
 	local s_IsSquad = {}
 	for _, l_Squad in ipairs(p_Squads) do s_IsSquad[l_Squad] = true end
 	for _, l_Key in ipairs(p_Keys) do
 		local s_Holder = _Num(l_Key.squad)
-		if s_Holder > 0 and s_IsSquad[s_Holder] and s_Plan[s_Holder] == nil and s_Count < ARMOUR_SQUADS then
+		if s_Holder > 0 and s_IsSquad[s_Holder] and s_Plan[s_Holder] == nil and s_Count < s_Cap then
 			s_Plan[s_Holder] = l_Key.name
 			s_Count = s_Count + 1
 		end
@@ -217,7 +219,7 @@ function CommanderAI._ArmourPlan(p_Keys, p_Squads, p_LogisticsSquad)
 	end
 	local s_Next = 1
 	for _, l_Key in ipairs(s_Free) do
-		if s_Count >= ARMOUR_SQUADS or s_Candidates[s_Next] == nil then break end
+		if s_Count >= s_Cap or s_Candidates[s_Next] == nil then break end
 		s_Plan[s_Candidates[s_Next]] = l_Key.name
 		s_Next = s_Next + 1
 		s_Count = s_Count + 1

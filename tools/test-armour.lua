@@ -43,6 +43,12 @@ assert(p[3] == 'M1A2 Abrams' and p[1] == nil and p[2] == nil, 'last squad crews 
 -- the logistics squad (last) is skipped: the one before it crews
 p = plan(keys, { 1, 2, 3, 4 }, 4)
 assert(p[3] == 'M1A2 Abrams' and p[4] == nil, 'logistics squad keeps its job')
+-- five squads: two crews, the tank to the last squad and the IFV to the one before it
+p = plan(keys, { 1, 2, 3, 4, 5 }, nil)
+assert(p[5] == 'M1A2 Abrams' and p[4] == 'LAV25' and p[3] == nil, 'two crews from five squads')
+-- with logistics on the last squad the crews move one down
+p = plan(keys, { 1, 2, 3, 4, 5 }, 5)
+assert(p[4] == 'M1A2 Abrams' and p[3] == 'LAV25' and p[5] == nil)
 -- a squad already holding a key keeps it (sticky), and the free tank is not handed out on top of it
 p = plan({ { name = 'LAV25', squad = 2, icon = 7 }, { name = 'M1A2 Abrams', squad = 0, icon = 14 } }, { 1, 2, 3 }, nil)
 assert(p[2] == 'LAV25' and p[3] == nil, 'holder keeps its key, cap of one crew')
