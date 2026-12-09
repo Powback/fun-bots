@@ -901,6 +901,42 @@ function NavZones:VehicleCheckStep()
 	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
 	local s_Points = s_Mesh.Points
 	local s_Budget = VEHICLE_CHECK_PER_CALL
+	-- First the heights: the bake's floor at the US main of XP1_001 lies 7 m under the ground the vehicles
+	-- drive on (terrain tiles without height samples), so rays 0.5 m above the mesh ran underground and
+	-- every wall of the vehicle park went unseen for three rounds. Every point and every corner is moved to
+	-- the engine ground (+8/-12 m) before the first edge ray.
+	if not s_Check.HeightsDone then
+		s_Check.HeightIndex = s_Check.HeightIndex or 1
+		s_Check.Snapped = s_Check.Snapped or 0
+		while s_Budget > 0 do
+			local s_P = s_Points[s_Check.HeightIndex]
+			if s_P == nil then
+				-- the corners: each probed on its own (a corner on a kerb is not at its endpoints' height)
+				for _, l_Item in ipairs(s_Check.Edges) do
+					for _, l_Corner in ipairs(l_Item.Edge.Corners or {}) do
+						local s_Ok, s_Hits = pcall(function()
+							return RaycastManager:CollisionRaycast(Vec3(l_Corner.x, l_Corner.y + 8.0, l_Corner.z), Vec3(l_Corner.x, l_Corner.y - 12.0, l_Corner.z), 1, 0, s_Flags)
+						end)
+						if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil then l_Corner.y = s_Hits[1].position.y end
+					end
+				end
+				s_Check.HeightsDone = true
+				m_CheckLogger:Write(string.format('vehicle mesh heights: %d of %d points moved to the engine ground (> 0.5 m) before the edge check', s_Check.Snapped, #s_Points))
+				break
+			end
+			s_Budget = s_Budget - 1
+			s_Check.HeightIndex = s_Check.HeightIndex + 1
+			local s_Ok, s_Hits = pcall(function()
+				return RaycastManager:CollisionRaycast(Vec3(s_P.X, s_P.Y + 8.0, s_P.Z), Vec3(s_P.X, s_P.Y - 12.0, s_P.Z), 1, 0, s_Flags)
+			end)
+			if s_Ok and s_Hits ~= nil and #s_Hits > 0 and s_Hits[1].position ~= nil and math.abs(s_Hits[1].position.y - s_P.Y) > 0.5 then
+				s_Check.Snapped = s_Check.Snapped + 1
+				s_P.Y = s_Hits[1].position.y
+				s_P.Position = Vec3(s_P.X, s_P.Y, s_P.Z)
+			end
+		end
+		return false
+	end
 	while s_Budget > 0 do
 		local s_Item = s_Check.Edges[s_Check.Index]
 		if s_Item == nil then
