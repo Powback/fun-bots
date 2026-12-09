@@ -5,9 +5,23 @@ local m_Vehicles = require("Vehicles")
 ---@type ServerRaycasts
 local m_ServerRaycasts = require('ServerRaycasts')
 
+-- Always on: it writes one line per bot per AT_LOG_INTERVAL at most (the rocket pick against a vehicle).
+local m_Logger = Logger('BotAttacking', true)
+
 local GRAVITY = 9.81
 -- Number of raycasts along the flight-path of a grenade.
 local GRENADE_ARC_SEGMENTS = 4
+-- Seconds between two "AT: ... fires ..." lines of the same bot.
+local AT_LOG_INTERVAL = 30.0
+
+---The soldier weapon that is the bot's launcher: the slot the kit put it in (RealityMod: slot 2, read by
+---BotSpawner:ReadWeaponsFromSoldier), else fun-bots' own gadget slot 3.
+---@param p_Bot Bot
+---@param p_Weapons SoldierWeapon[]
+---@return SoldierWeapon?
+local function _Launcher(p_Bot, p_Weapons)
+	return p_Weapons[(p_Bot.m_PrimaryGadgetSlot or WeaponSlot.WeaponSlot_2) + 1]
+end
 
 local function _Fire(p_Bot)
 	p_Bot._SoundTimer = 0.0
@@ -287,11 +301,20 @@ local function _DefaultAttackingAction(p_DeltaTime, p_Bot)
 				s_AttackMode == VehicleAttackModes.AttackWithMissileLand then -- Rockets and missiles.
 				p_Bot._WeaponToUse = BotWeapons.Gadget1
 
-				local s_Launcher = s_Weapons[3]
+				local s_Launcher = _Launcher(p_Bot, s_Weapons)
 				if s_Launcher and s_Launcher.secondaryAmmo <= 0 then
 					s_Launcher.secondaryAmmo = 3
 					p_Bot._RocketCooldownTimer = Registry.BOT.ROCKET_RELOAD_COOLDOWN
 					p_Bot._WeaponToUse = BotWeapons.Primary
+				else
+					local s_Now = SharedUtils:GetTime()
+					if (p_Bot._AtLogTime or -AT_LOG_INTERVAL) + AT_LOG_INTERVAL <= s_Now then
+						p_Bot._AtLogTime = s_Now
+						m_Logger:Write('AT: ' .. tostring(p_Bot.m_Player.name) .. ' fires ' ..
+							tostring(p_Bot.m_PrimaryGadget and p_Bot.m_PrimaryGadget.name) .. ' at ' ..
+							tostring(m_Vehicles:GetVehicleName(p_Bot._ShootPlayer)) .. ' at ' ..
+							math.floor(p_Bot._DistanceToPlayer + 0.5) .. ' m')
+					end
 				end
 			elseif s_AttackMode == VehicleAttackModes.AttackWithC4 and p_Bot._ChaseCooldown > SharedUtils:GetTime() then
 				-- Ran after the vehicle too long with C4 (StateAttacking): the primary weapon for a while.
@@ -316,7 +339,7 @@ local function _DefaultAttackingAction(p_DeltaTime, p_Bot)
 		-- Target not in vehicle.
 		-- Refill rockets if empty.
 		if p_Bot.m_ActiveWeapon and p_Bot.m_ActiveWeapon.type == WeaponTypes.Rocket and not Globals.IsGm then
-			local s_Launcher = s_Weapons[3]
+			local s_Launcher = _Launcher(p_Bot, s_Weapons)
 			if s_Launcher and s_Launcher.secondaryAmmo <= 0 then
 				s_Launcher.secondaryAmmo = 3
 				p_Bot._RocketCooldownTimer = Registry.BOT.ROCKET_RELOAD_COOLDOWN

@@ -258,4 +258,76 @@ function Weapon:getAllAttachments()
 	return s_AttachmentList
 end
 
+-- Blueprint leaf names whose unlock asset follows neither rule below (stock BF3 data).
+local UNLOCK_NAME_ALIASES = {
+	Remington870MCS = '870',
+	Model_98B = 'M98B',
+	Saiga_20K = 'SAIGA_20K',
+	RPK = 'RPK-74M',
+	FIM92A = 'FIM92',
+}
+
+---The unlock-asset paths a soldier weapon's blueprint can belong to, most likely first, without duplicates.
+---A SoldierWeapon's name is the blueprint ('Weapons/AK74M/AK74', 'Weapons/M4A1/M4A1', 'Weapons/XP1_MG36/MG36'); the
+---unlock asset fun-bots learns stats from sits next to it, but its name is the leaf for most weapons
+---('Weapons/M4A1/U_M4A1'), the folder for some ('Weapons/AK74M/U_AK74M', 'Weapons/MK11/U_MK11') and neither for a few
+---(aliases above). Only one of them exists; the caller tries them in order.
+---@param p_SoldierWeaponName string
+---@return string[] paths
+---@return string leaf the blueprint's own name ('AK74')
+function Weapon.unlockPathsOf(p_SoldierWeaponName)
+	local s_Parts = {}
+	for l_Part in string.gmatch(tostring(p_SoldierWeaponName or ''), '[^/]+') do
+		s_Parts[#s_Parts + 1] = l_Part
+	end
+	local s_Leaf = (s_Parts[#s_Parts] or ''):gsub('^U_', '')
+	if s_Leaf == '' then
+		return {}, ''
+	end
+	local s_Folder = #s_Parts >= 2 and s_Parts[#s_Parts - 1] or nil
+	local s_Dir = table.concat(s_Parts, '/', 1, math.max(#s_Parts - 1, 0))
+	if s_Dir == '' then
+		s_Dir = 'Weapons/' .. s_Leaf
+		s_Folder = s_Leaf
+	end
+
+	local s_Paths, s_Seen = {}, {}
+	local function add(p_Name)
+		local s_Path = s_Dir .. '/U_' .. p_Name
+		if not s_Seen[s_Path] then
+			s_Seen[s_Path] = true
+			s_Paths[#s_Paths + 1] = s_Path
+		end
+	end
+	add(s_Leaf)
+	if s_Folder ~= nil then
+		add((s_Folder:gsub('^XP%d+_', '')))
+	end
+	if UNLOCK_NAME_ALIASES[s_Leaf] then
+		add(UNLOCK_NAME_ALIASES[s_Leaf])
+	end
+	return s_Paths, s_Leaf
+end
+
+---A weapon learned from the unlock asset of a soldier weapon's blueprint: the first candidate path that exists.
+---@param p_SoldierWeaponName string the SoldierWeapon's name ('Weapons/AK74M/AK74')
+---@param p_Type WeaponTypes type to assume (learnStatsValues refines WeaponTypes.None from the AI data)
+---@param p_Exists? fun(p_Path: string): boolean asset lookup; the ResourceManager by default (tests pass a stub)
+---@return Weapon? weapon nil when no candidate exists
+---@return string pathOrReason the resolved unlock path, or why none resolved
+function Weapon.fromSoldierWeapon(p_SoldierWeaponName, p_Type, p_Exists)
+	local s_Exists = p_Exists or function(p_Path)
+		return ResourceManager:SearchForDataContainer(p_Path) ~= nil
+	end
+	local s_Paths, s_Leaf = Weapon.unlockPathsOf(p_SoldierWeaponName)
+	for _, l_Path in ipairs(s_Paths) do
+		if s_Exists(l_Path) then
+			local s_Weapon = Weapon(s_Leaf, '', {}, p_Type, l_Path)
+			s_Weapon:learnStatsValues()
+			return s_Weapon, l_Path
+		end
+	end
+	return nil, 'no unlock asset among ' .. table.concat(s_Paths, ', ')
+end
+
 return Weapon

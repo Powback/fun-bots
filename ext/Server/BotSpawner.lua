@@ -1013,20 +1013,16 @@ function BotSpawner:UpdateGmWeapon(p_Bot)
 			end
 		end
 
-		s_UnlockPathParts[#s_UnlockPathParts] = "U_" .. s_NameOfWeapon
-		local s_unlock_path = ""
-		for i = 1, #s_UnlockPathParts do
-			s_unlock_path = s_unlock_path .. s_UnlockPathParts[i]
-			if i < #s_UnlockPathParts then
-				s_unlock_path = s_unlock_path .. "/"
-			end
+		-- The unlock asset is not always U_<blueprint leaf> (Weapons/AK74M/AK74 -> U_AK74M): try the candidates.
+		s_UnlockPathParts[#s_UnlockPathParts] = s_NameOfWeapon
+		local s_newWeapon, s_PathOrReason = Weapon.fromSoldierWeapon(table.concat(s_UnlockPathParts, '/'), WeaponTypes.None)
+
+		if s_newWeapon ~= nil then
+			p_Bot.m_Primary = s_newWeapon
+			p_Bot.m_ActiveWeapon = s_newWeapon
+		else
+			m_Logger:Warning('weapon not learned for ' .. tostring(s_SoldierWeapon.name) .. ': ' .. s_PathOrReason)
 		end
-
-		local s_newWeapon = Weapon(s_NameOfWeapon, '', {}, WeaponTypes.None, s_unlock_path)
-		s_newWeapon:learnStatsValues()
-
-		p_Bot.m_Primary = s_newWeapon
-		p_Bot.m_ActiveWeapon = s_newWeapon
 
 		p_Bot.m_ActiveGmWeaponName = s_SoldierWeapon.name
 	end
@@ -1044,6 +1040,10 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 	local s_Soldier = p_Bot.m_Player and p_Bot.m_Player.soldier
 	if s_Soldier == nil or s_Soldier.weaponsComponent == nil then return 'no soldier' end
 	local s_Found = {}
+	-- Only what the soldier really carries counts: the gadgets fun-bots' own kit gave the bot (_SetBotWeapons) would
+	-- otherwise outlive a RealityMod kit without a launcher, and CheckForVehicleAttack would send it to a slot that
+	-- holds a repair tool, or nothing.
+	p_Bot.m_PrimaryGadget, p_Bot.m_SecondaryGadget = nil, nil
 	p_Bot.m_PrimaryGadgetSlot, p_Bot.m_SecondaryGadgetSlot = nil, nil
 	for l_Slot = 1, 8 do
 		local s_Ok, s_Weapon = pcall(function()
@@ -1075,20 +1075,20 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 				end
 				s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name
 			elseif l_Slot == 1 then
-				-- a primary the weapon list does not know (RealityMod's AK-74, PP-19, ...): learn it from the asset,
-				-- as the gun-master path does, so the bot shoots it with its real stats
-				local s_Ok2, s_New = pcall(function()
-					local s_Parts2 = s_Weapon.name:split('/')
-					s_Parts2[#s_Parts2] = 'U_' .. s_Name
-					local s_Learned = Weapon(s_Name, '', {}, WeaponTypes.Assault, table.concat(s_Parts2, '/'))
-					s_Learned:learnStatsValues()
-					return s_Learned
-				end)
+				-- a primary the weapon list does not know (RealityMod's AK-74, PP-19, ...): learn it from its unlock
+				-- asset, as the gun-master path does, so the bot shoots it with its real stats. The asset's name is
+				-- not always U_<blueprint leaf> (Weapons/AK74M/AK74 -> U_AK74M): Weapon.fromSoldierWeapon tries the
+				-- candidates; the one that resolved is logged with the loadout (once per distinct loadout).
+				local s_Ok2, s_New, s_PathOrReason = pcall(Weapon.fromSoldierWeapon, s_Weapon.name, WeaponTypes.None)
 				if s_Ok2 and s_New ~= nil then
+					if s_New.type == WeaponTypes.None then
+						s_New.type = WeaponTypes.Assault
+					end
 					p_Bot.m_Primary = s_New
-					s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '(learned)'
+					s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '(learned ' .. tostring(s_PathOrReason) .. ')'
 				else
-					s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '?(' .. tostring(s_New):sub(1, 60) .. ')'
+					local s_Reason = s_Ok2 and s_PathOrReason or s_New
+					s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '?(' .. tostring(s_Reason):sub(1, 120) .. ')'
 				end
 			else
 				s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '?'
