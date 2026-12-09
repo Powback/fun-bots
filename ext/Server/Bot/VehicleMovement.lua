@@ -406,6 +406,9 @@ end
 local REMOTE_DRIVE_REACHED = 4.0
 -- Points looked ahead for one that is reached already.
 local REMOTE_DRIVE_LOOKAHEAD = 4
+local REMOTE_DRIVE_SKIP = 10.0        -- metres: a first point this near and off the nose is skipped for the next one
+local REMOTE_DRIVE_STALL_SPEED = 0.8 -- m/s: slower than this with the throttle on counts as standing
+local REMOTE_DRIVE_STALL_TIME = 3.0  -- seconds standing before the vehicle backs up
 
 ---Driven by the debug-server (Debug/BotWalker.lua, command drive): along the points it was given, to the last one. No
 ---obstacle handling: where the vehicle gets stuck is the answer.
@@ -429,10 +432,28 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	for _ = 1, s_Passed do
 		table.remove(s_Points, 1)
 	end
+	local s_Forward = s_Vehicle.transform.forward
+	local function dotTo(p_Point)
+		local s_Dx, s_Dz = p_Point.Position.x - s_Here.x, p_Point.Position.z - s_Here.z
+		local s_Len = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
+		return (s_Len > 0.01) and (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_Len or 1.0, s_Len
+	end
+	-- A near first point far off the nose with the next one ahead: skip it (a parked vehicle's first route
+	-- point sat 5 m away at 74 degrees; the wheels never got round to it, measured at the RU main).
+	while #s_Points >= 2 do
+		local s_Dot1, s_Len1 = dotTo(s_Points[1])
+		local s_Dot2 = dotTo(s_Points[2])
+		if s_Len1 < REMOTE_DRIVE_SKIP and s_Dot1 < 0.3 and s_Dot2 > s_Dot1 + 0.2 then
+			table.remove(s_Points, 1)
+		else
+			break
+		end
+	end
 	if #s_Points == 0 then
 		p_Bot._TargetPoint = nil
 		p_Bot._NextTargetPoint = nil
 		p_Bot.m_ActiveSpeedValue = BotMoveSpeeds.NoMovement
+		p_Bot._RemoteStallSince = nil
 		return
 	end
 	p_Bot._TargetPoint = s_Points[1]
@@ -440,20 +461,30 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	p_Bot.m_ActiveSpeedValue = s_Points[1].SpeedMode
 	-- A wheeled vehicle standing with the point far off its nose cannot turn on the spot (a Humvee crept at
 	-- 0.1 m/s for a minute, steering locked): back up and swing round until the point is in the front half.
-	local s_Target = s_Points[1].Position
-	local s_Forward = s_Vehicle.transform.forward
-	local s_Dx, s_Dz = s_Target.x - s_Here.x, s_Target.z - s_Here.z
-	local s_Length = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
+	-- The same when it stands against something with the throttle on (the raycast showed a hit 1 m ahead
+	-- at the RU main): back up for a moment, then try again; alternating gets it out of a parking bay.
+	local s_Now = SharedUtils:GetTime()
+	local s_Dot, s_Length = dotTo(s_Points[1])
 	local s_Velocity = PhysicsEntity(s_Vehicle).velocity
 	local s_Speed = math.sqrt(s_Velocity.x * s_Velocity.x + s_Velocity.z * s_Velocity.z)
-	if s_Length > 1.0 then
-		local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_Length
-		if s_Dot < -0.1 and s_Speed < 2.0 then
-			p_Bot._RemoteReverseUntil = p_Bot._RemoteReverseUntil or (SharedUtils:GetTime() + 2.5)
+	if s_Length > 1.0 and s_Dot < -0.1 and s_Speed < 2.0 then
+		p_Bot._RemoteReverseUntil = p_Bot._RemoteReverseUntil or (s_Now + 2.5)
+	end
+	if p_Bot._RemoteReverseUntil == nil then
+		if s_Speed < REMOTE_DRIVE_STALL_SPEED then
+			p_Bot._RemoteStallSince = p_Bot._RemoteStallSince or s_Now
+			if s_Now - p_Bot._RemoteStallSince > REMOTE_DRIVE_STALL_TIME then
+				p_Bot._RemoteReverseUntil = s_Now + 2.5
+				p_Bot._RemoteStallSince = nil
+				p_Bot._RemoteReversals = (p_Bot._RemoteReversals or 0) + 1
+			end
+		else
+			p_Bot._RemoteStallSince = nil
+			p_Bot._RemoteReversals = 0
 		end
 	end
 	if p_Bot._RemoteReverseUntil ~= nil then
-		if SharedUtils:GetTime() < p_Bot._RemoteReverseUntil then
+		if s_Now < p_Bot._RemoteReverseUntil then
 			p_Bot.m_ActiveSpeedValue = BotMoveSpeeds.Backwards
 		else
 			p_Bot._RemoteReverseUntil = nil

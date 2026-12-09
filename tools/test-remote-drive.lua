@@ -1,0 +1,70 @@
+-- Deterministic tests for the remote drive (VehicleMovement:_UpdateRemoteDrive): passing points, skipping a near
+-- off-nose first point, backing up when stalled or when the point is behind. Lua 5.4 runner (vu-devenv):
+--   tools/lua54 tools/test-remote-drive.lua
+local HERE = arg and arg[0] and arg[0]:match('^(.*)/tools/[^/]+$') or '.'
+
+function class(p_Name)
+	local c = {}
+	c.__index = c
+	return setmetatable(c, { __call = function(cls, ...) local o = setmetatable({}, cls); if o.__init then o:__init(...) end; return o end })
+end
+Logger = function() return { Write = function() end, Warning = function() end, Error = function() end } end
+Events = { Subscribe = function() end, Dispatch = function() end }
+Hooks = { Install = function() end }
+NetEvents = Events
+BotMoveSpeeds = { NoMovement = 0, VerySlowProne = 1, SlowCrouch = 2, Normal = 3, Sprint = 4, Backwards = -1 }
+BotMoveModes, BotActionFlags, VehicleTypes, VehicleTerrains, VehicleAttackModes = {}, {}, {}, {}, {}
+EntryInputActionEnum, CharacterPoseType, Config, Registry, Debug = {}, {}, {}, { BOT = {}, VEHICLES = {}, COMMON = {} }, { Vars = {}, Server = { BOT = false } }
+Vec3 = function(x, y, z) return { x = x, y = y, z = z } end
+local NOW = 100.0
+SharedUtils = { GetTime = function() return NOW end }
+local velocity = { x = 0, y = 0, z = 0 }
+PhysicsEntity = function() return { velocity = velocity } end
+for _, m in ipairs({ 'Vehicles', 'NodeCollection', '__shared/Utilities', 'PathSwitcher', 'BotManager', 'GameDirector', 'Globals', 'NavZones', 'PluginManager' }) do
+	package.preload[m] = function() return setmetatable({}, { __index = function() return function() end end }) end
+end
+g_GameDirector, g_BotStates, g_CommanderExecutor = {}, { States = {} }, {}
+dofile(HERE .. '/ext/Server/Bot/VehicleMovement.lua')
+local vm = setmetatable({}, VehicleMovement)
+
+local function pt(x, z) return { Position = Vec3(x, 0, z), SpeedMode = BotMoveSpeeds.Normal } end
+local function bot(points, forward)
+	return { m_Player = { controlledControllable = { transform = { trans = Vec3(0, 0, 0), forward = forward or Vec3(0, 0, 1) } } },
+		_FollowWayPoints = points, _RemoteWalk = {} }
+end
+
+-- 1. a point within reach is passed, the next becomes the target
+local b = bot({ pt(0, 2), pt(0, 30), pt(0, 60) })
+vm:_UpdateRemoteDrive(b)
+assert(#b._FollowWayPoints == 2 and b._TargetPoint.Position.z == 30 and b.m_ActiveSpeedValue == BotMoveSpeeds.Normal)
+
+-- 2. a near first point 74 degrees off the nose with the next one ahead: skipped
+b = bot({ pt(4.8, 1.4), pt(5, 40), pt(5, 80) }) -- 5 m away, dot 0.28; next: dot ~1
+vm:_UpdateRemoteDrive(b)
+assert(b._TargetPoint.Position.z == 40, 'skipped the off-nose near point: ' .. tostring(b._TargetPoint.Position.z))
+-- but not when the next point is no better (a hairpin route): the first point stays
+b = bot({ pt(4.8, 1.4), pt(9.6, 2.8) })
+vm:_UpdateRemoteDrive(b)
+assert(b._TargetPoint.Position.x == 4.8)
+-- and never the last point
+b = bot({ pt(4.8, 1.4) })
+vm:_UpdateRemoteDrive(b)
+assert(b._TargetPoint ~= nil and #b._FollowWayPoints == 1)
+
+-- 3. stalled against something with the throttle on: after 3 s it backs up for 2.5 s, then drives again
+b = bot({ pt(0, 30), pt(0, 60) })
+velocity = { x = 0, y = 0, z = 0.2 }
+NOW = 100.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal and b._RemoteStallSince == 100.0)
+NOW = 102.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal, 'still trying at 2 s')
+NOW = 103.5; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and b._RemoteReversals == 1, 'backs up after 3 s')
+NOW = 105.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
+NOW = 106.5; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal and b._RemoteReverseUntil == nil, 'forward again after 2.5 s')
+-- moving again clears the stall and the count
+velocity = { x = 0, y = 0, z = 5.0 }
+NOW = 107.0; vm:_UpdateRemoteDrive(b); assert(b._RemoteStallSince == nil and b._RemoteReversals == 0)
+
+-- 4. the point behind the vehicle while slow: backs up at once (the old rule)
+b = bot({ pt(0, -20), pt(0, -60) })
+velocity = { x = 0, y = 0, z = 0 }
+NOW = 200.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
+print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind')

@@ -993,15 +993,23 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 					local s_Len = math.max(0.01, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
 					local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_Len
 					local s_Hit = 'no hit'
-					local s_From = Vec3(s_VehiclePos.x, s_VehiclePos.y + 1.0, s_VehiclePos.z)
+					-- from 4 m ahead of the origin (a ray from the origin hits the vehicle's own hull 1 m out)
+					local s_From = Vec3(s_VehiclePos.x + s_Forward.x * 4.0, s_VehiclePos.y + 1.0, s_VehiclePos.z + s_Forward.z * 4.0)
 					local s_To = Vec3(s_Next.x, s_Next.y + 1.0, s_Next.z)
 					local s_Rays = RaycastManager:CollisionRaycast(s_From, s_To, 1, 0,
 						RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll | RayCastFlags.CheckDetailMesh)
 					if s_Rays ~= nil and #s_Rays > 0 and s_Rays[1].position ~= nil then
 						s_Hit = string.format('hit %.0f m out at (%.0f,%.0f,%.0f)', s_Rays[1].position:Distance(s_From), s_Rays[1].position.x, s_Rays[1].position.y, s_Rays[1].position.z)
 					end
-					s_Geometry = string.format(' at (%.0f,%.0f,%.0f) next (%.0f,%.0f,%.0f) %.0f m dot %.2f %s', s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z,
-						s_Next.x, s_Next.y, s_Next.z, s_Len, s_Dot, s_Hit)
+					-- the inputs the driver actually applies this tick (nil levels = the input is disabled on the player)
+					local s_Input = p_Leader.m_Player.input
+					local s_Throttle = s_Input and s_Input:GetLevel(EntryInputActionEnum.EIAThrottle) or nil
+					local s_Brake = s_Input and s_Input:GetLevel(EntryInputActionEnum.EIABrake) or nil
+					local s_Yaw = s_Input and s_Input:GetLevel(EntryInputActionEnum.EIAYaw) or nil
+					s_Geometry = string.format(' at (%.0f,%.0f,%.0f) next (%.0f,%.0f,%.0f) %.0f m dot %.2f %s; inputs throttle %s brake %s yaw %s move-mode %s driver %s',
+						s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z, s_Next.x, s_Next.y, s_Next.z, s_Len, s_Dot, s_Hit,
+						tostring(s_Throttle), tostring(s_Brake), tostring(s_Yaw), tostring(p_Leader.m_ActiveMoveMode),
+						tostring(s_Entity:GetPlayerInEntry(0) == p_Leader.m_Player))
 				end
 				return string.format('state %s remote %s points %d target %s speed-mode %s seat %s vehicle speed %.1f wait %.1f moved %s%s',
 					s_State, tostring(p_Leader._RemoteWalk and p_Leader._RemoteWalk.CommandId), #(p_Leader._FollowWayPoints or {}),
