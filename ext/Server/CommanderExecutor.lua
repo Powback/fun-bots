@@ -281,8 +281,13 @@ function CommanderExecutor:RouteBot(p_Bot, p_End)
 	return s_Points, s_Reach, s_Note
 end
 
+local VEHICLE_ATTACH = 25.0   -- metres: the drivable ground must begin this close to the vehicle
+local VEHICLE_PROGRESS = 70.0 -- metres closer to the objective a ride must get, or it is not worth mounting
+
 ---A route for the vehicle p_Bot drives, over the vehicle mesh (the bake's drivable ground), to the drivable point
----closest to p_End. nil + reason without one.
+---closest to p_End inside the part the vehicle can reach: points, the point actually reached, and a note.
+---nil + reason without one. The way-points start with the mesh entry point (the route's corners do not include
+---it) and keep every baked corner.
 function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 	local s_Mesh = m_NavZones:GetVehicleMesh()
 	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no vehicle mesh on this level' end
@@ -292,30 +297,30 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 		return nil, 'not the vehicle driver'
 	end
 	local s_Here = s_Vehicle.transform.trans
-	local s_From = m_NavZones:Closest(s_Mesh, s_Here, nil, 1.0)
-	if s_From == nil then return nil, 'vehicle attachment is not verified' end
+	local s_From = m_NavZones:Closest(s_Mesh, s_Here, nil, VEHICLE_ATTACH)
+	if s_From == nil then return nil, string.format('no drivable ground within %d m', VEHICLE_ATTACH) end
 	local s_First = s_Mesh.Points[s_From]
-	-- No swept vehicle-clearance query is available here. Accept only an existing baked node,
-	-- not a ray-clear centreline or an arbitrary straight shortcut onto the graph.
-	if (s_First.X - s_Here.x) ^ 2 + (s_First.Z - s_Here.z) ^ 2 > 0.01
-		or math.abs(s_First.Y - s_Here.y) > 1.0 then
-		return nil, 'vehicle attachment is not verified'
-	end
+	if math.abs(s_First.Y - s_Here.y) > 2.5 then return nil, 'the drivable ground is on another level' end
 	local s_To = _ClosestInPart(s_Mesh, s_Mesh.Part[s_From], p_End)
 	if s_To == nil or s_To == s_From then return nil, 'no useful reachable vehicle route' end
-	local s_LastPoint = s_Mesh.Points[s_To]
+	local s_Last = s_Mesh.Points[s_To]
 	local s_StartDistance = math.sqrt((s_Here.x - p_End.x) ^ 2 + (s_Here.z - p_End.z) ^ 2)
-	local s_EndDistance = math.sqrt((s_LastPoint.X - p_End.x) ^ 2 + (s_LastPoint.Z - p_End.z) ^ 2)
-	if s_StartDistance - s_EndDistance < 70.0 then return nil, 'vehicle route makes insufficient progress' end
+	local s_EndDistance = math.sqrt((s_Last.X - p_End.x) ^ 2 + (s_Last.Z - p_End.z) ^ 2)
+	if s_StartDistance - s_EndDistance < VEHICLE_PROGRESS then
+		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
+			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
+	end
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed)
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
+	if (s_First.X - s_Here.x) ^ 2 + (s_First.Z - s_Here.z) ^ 2 > 9.0 then
+		s_Points[1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = Vec3(s_First.X, s_First.Y, s_First.Z) }
+	end
 	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
 		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = l_Point.Position }
 	end
-	-- Preserve every baked corner; heading alone cannot prove a shortcut is drivable.
-	local s_Last = s_Mesh.Points[s_To]
-	return s_Points, Vec3(s_Last.X, s_Last.Y, s_Last.Z), nil
+	return s_Points, Vec3(s_Last.X, s_Last.Y, s_Last.Z),
+		string.format('%d m of driving ends %d m from the objective', math.floor(s_StartDistance - s_EndDistance), math.floor(s_EndDistance))
 end
 
 ---Walk one bot along points (empty = hold), tagged so the bot's own movement stays off (RemoteWalk).

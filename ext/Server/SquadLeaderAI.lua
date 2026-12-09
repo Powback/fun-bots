@@ -57,7 +57,6 @@ local CONTACT_COOLDOWN = 40.0  -- seconds after a contact ended before a new one
 local CONTACT_NEAR_OBJECTIVE = 70.0 -- metres: this close to the objective the fight is the objective (no drill)
 local RIDE_MIN_DISTANCE = 280.0 -- metres: farther objectives are worth a vehicle
 local RIDE_VEHICLE_RANGE = 160.0 -- metres: a transport this close to the leader is taken
-local RIDE_DISMOUNT = 70.0     -- metres from the objective the squad gets out
 local MOUNT_TIMEOUT = 45.0     -- seconds to get everybody aboard before leaving the stragglers
 local RIDE_STUCK = 35.0        -- seconds without progress: get out and walk (a hard first turn crawls)
 local RIDE_RETRY = 120.0       -- seconds before a squad looks for a vehicle again after giving one up
@@ -523,11 +522,25 @@ end
 -- ─── vehicles ───────────────────────────────────────────────────────────────
 --
 -- A long way to the objective and a transport standing near the squad: the leader drives, the squad rides,
--- everybody gets out RIDE_DISMOUNT short of the objective and the foot drill goes on. Driving = the executor's
+-- everybody gets out where the drivable ground ends (the route's reach) and the foot drill goes on. Driving = the executor's
 -- route over the vehicle mesh, followed by fun-bots' remote drive (VehicleMovement:_UpdateRemoteDrive).
 
 ---@type Vehicles
 local m_Vehicles = require('Vehicles')
+
+---Infantry squads ride transports only. RealityMod reserves armour (IFV, tank, anti-air) for Crewman kits, so a
+---rifle squad that climbs onto a LAV or a T-90 is thrown out again and never gets aboard (seen as "mounting took
+---too long" at the armoured garage). The names are the blueprint names fun-bots reports (Vehicles/HumveeArmored/...).
+local TRANSPORT_NAMES = { 'humvee', 'hmmwv', 'vodnik', 'gaz', 'truck', 'mtvr', 'ural', 'kamaz', 'technical', 'jeep', 'growler',
+	'mrap', 'jackal', 'cougar', 'landrover', 'land_rover', 'wolf', 'dingo', 'eagle', 'iltis', 'vdv', 'pickup', 'skid', 'quad', 'ridgback' }
+local function _IsTransportName(p_Name)
+	if type(p_Name) ~= 'string' then return false end
+	local s_Lower = p_Name:lower()
+	for _, l_Pattern in ipairs(TRANSPORT_NAMES) do
+		if s_Lower:find(l_Pattern, 1, true) then return true end
+	end
+	return false
+end
 
 ---RealityMod's vehicles are not in fun-bots' vehicle table (its spawn handler drops them, GetVehicleByEntity is
 ---nil, so a bot could neither enter nor drive one). An unknown land vehicle with seats gets a generic transport
@@ -569,11 +582,11 @@ local function _TransportNear(p_Team, p_Position, p_Key, p_Now)
 	local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
 	local s_Entity = s_Iterator:Next()
 	while s_Entity ~= nil do
-		local s_Ok, s_Distance, s_Controllable = pcall(function()
+		local s_Ok, s_Distance, s_Controllable, s_Name = pcall(function()
 			local s_C = ControllableEntity(s_Entity)
-			return s_C.transform.trans:Distance(p_Position), s_C
+			return s_C.transform.trans:Distance(p_Position), s_C, m_Vehicles:GetVehicleNameOfEntity(s_C)
 		end)
-		if s_Ok and s_Distance < s_BestDistance and s_Controllable.entryCount >= 2 then
+		if s_Ok and s_Distance < s_BestDistance and s_Controllable.entryCount >= 2 and _IsTransportName(s_Name) then
 			local s_Claim = m_VehicleClaims[s_Controllable.instanceId]
 			local s_Free = s_Claim == nil or s_Claim.Key == p_Key or s_Claim.Until < p_Now
 			if s_Free and s_Controllable:GetPlayerInEntry(0) == nil and _KnownOrGeneric(s_Controllable) ~= nil
@@ -645,7 +658,9 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	end
 
 	local s_Entity = s_Ride.Entity
-	if p_Leader == nil or p_Leader.m_Player.id ~= s_Ride.DriverId then
+	-- the driver died or the squad has a new leader: get everybody out (only while mounting or riding; the
+	-- dismount drill itself must run to its end or the halt/exit stages restart every tick)
+	if (s_Ride.Stage == 'mount' or s_Ride.Stage == 'ride') and (p_Leader == nil or p_Leader.m_Player.id ~= s_Ride.DriverId) then
 		s_Ride.Stage = 'dismount'
 	end
 	p_Leader = m_BotManager:GetBotById(s_Ride.DriverId)
@@ -679,6 +694,17 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 				if _Walk(l_Bot, 'mount', s_VehiclePos) then s_Ride.Commands[s_Id] = l_Bot._RemoteWalk end
 			end
 		end
+		if p_Now - (s_Ride.MountReportedAt or 0) > 10.0 then
+			s_Ride.MountReportedAt = p_Now
+			local s_StateName = 'other'
+			if g_BotStates ~= nil and p_Leader ~= nil then
+				for l_Name, l_State in pairs(g_BotStates.States) do if l_State == p_Leader.m_ActiveState then s_StateName = l_Name end end
+			end
+			m_Logger:Write(string.format('squad %d/%d mount: %d/%d aboard, leader %s %d m from the vehicle, state %s, %d way-points, remote %s',
+				p_State.Team, p_State.Squad, s_Aboard, #p_Alive, p_Leader and p_Leader.m_Player.name or '?',
+				p_Leader and math.floor(_Flat(_Pos(p_Leader), s_VehiclePos)) or -1, s_StateName,
+				p_Leader and #(p_Leader._FollowWayPoints or {}) or 0, tostring(p_Leader and p_Leader._RemoteWalk and p_Leader._RemoteWalk.CommandId)))
+		end
 		local s_LeaderAboard = _Driver(p_Leader, s_Entity)
 		if s_LeaderAboard and (s_Aboard >= #p_Alive or (s_Ride.LeaderSince ~= nil and p_Now - s_Ride.LeaderSince > 15.0)) then
 			local s_Points, s_Reach, s_Note = g_CommanderExecutor:RouteVehicle(p_Leader, p_Target)
@@ -699,7 +725,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			m_Logger:Write(string.format('squad %d/%d: rolling with %d aboard, %d way-points', p_State.Team, p_State.Squad, s_Aboard, #s_Points))
 			-- whoever is not aboard walks
 			for _, l_Bot in ipairs(p_Alive) do
-				if not _InVehicle(l_Bot, s_Entity) then _Walk(l_Bot, 'move', p_Target) end
+				if not _InVehicle(l_Bot) then _Walk(l_Bot, 'move', p_Target) end -- not aboard anything: walk
 			end
 		elseif s_LeaderAboard then
 			s_Ride.LeaderSince = s_Ride.LeaderSince or p_Now
@@ -712,7 +738,13 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 	end
 
 	if s_Ride.Stage == 'ride' then
-		if not _Driver(p_Leader, s_Entity) or p_Leader._RemoteWalk ~= s_Ride.Commands[s_Ride.DriverId] then
+		if p_Leader ~= nil and p_Leader._RemoteWalk ~= s_Ride.Commands[s_Ride.DriverId] then
+			-- a newer command owns the driver (a human order, a contact): let go without halting or ejecting anyone
+			self:_ReleaseRide(p_State)
+			p_State.RideBlockedUntil = p_Now + RIDE_RETRY
+			return true
+		end
+		if not _Driver(p_Leader, s_Entity) then
 			s_Ride.Stage = 'dismount'
 			return true
 		end
@@ -1199,5 +1231,7 @@ if g_SquadLeaderAI == nil then
 	---@type SquadLeaderAI
 	g_SquadLeaderAI = SquadLeaderAI()
 end
+
+SquadLeaderAI._IsTransportName = _IsTransportName -- for tests
 
 return g_SquadLeaderAI

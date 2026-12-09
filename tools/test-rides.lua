@@ -1,0 +1,76 @@
+-- Deterministic tests for the ride code: transport selection by name and the vehicle route (attachment,
+-- part choice, progress, entry point, corners). Run with a Lua 5.4 runner (vu-devenv tools/lua54):
+--   tools/lua54 tools/test-rides.lua        (luajit cannot parse the 5.3 operators these files use)
+local HERE = arg and arg[0] and arg[0]:match('^(.*)/tools/[^/]+$') or '.'
+
+-- VEXT environment stubs: enough to load the modules without the engine
+function class(p_Name)
+	local c = {}
+	c.__index = c
+	return setmetatable(c, { __call = function(cls, ...) local o = setmetatable({}, cls); if o.__init then o:__init(...) end; return o end })
+end
+Logger = function() return { Write = function() end, Warning = function() end, Error = function() end } end
+Events = { Subscribe = function() end, Dispatch = function() end }
+NetEvents = Events
+UpdatePass = { UpdatePass_PostFrame = 1 }
+BotMoveSpeeds = { Sprint = 4, Normal = 3 }
+VehicleTypes, VehicleTerrains, VehicleData = { LightVehicle = 1 }, { Land = 1 }, {}
+Vec3 = function(x, y, z)
+	return { x = x, y = y, z = z,
+		Distance = function(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2) end,
+		Clone = function(a) return Vec3(a.x, a.y, a.z) end }
+end
+package.preload['BotManager'] = function() return {} end
+package.preload['__shared/Utilities'] = function() return { GetTime = function() return 0 end } end
+package.preload['PluginManager'] = function() return {} end
+package.preload['Vehicles'] = function() return { GetVehicleByEntity = function() return nil end, GetVehicleNameOfEntity = function(_, e) return e.name end } end
+
+-- the vehicle mesh: three points on a line, the last in another part; routes are the pair, corners one bend
+local MESH = { Points = { { X = 0, Y = 160, Z = 0 }, { X = 200, Y = 160, Z = 0 }, { X = 400, Y = 160, Z = 0 }, { X = 140, Y = 160, Z = 0 } }, Part = { 1, 1, 2, 1 } }
+local nav = {
+	GetVehicleMesh = function() return MESH end,
+	Closest = function(_, mesh, pos, _, range)
+		local best, bd = nil, (range or math.huge) ^ 2
+		for i, p in ipairs(mesh.Points) do
+			local d = (p.X - pos.x) ^ 2 + (p.Z - pos.z) ^ 2
+			if d <= bd then best, bd = i, d end
+		end
+		return best
+	end,
+	Route = function(_, _, a, b) return { a, b } end,
+	Positions = function(_, mesh, route) local b = mesh.Points[route[#route]]; return { { Position = Vec3(-10, 160, 0) }, { Position = Vec3(b.X, b.Y, b.Z) } } end,
+}
+package.preload['NavZones'] = function() return nav end
+g_CommanderExecutor, g_SquadLeaderAI = {}, {} -- skip the constructors
+dofile(HERE .. '/ext/Server/CommanderExecutor.lua')
+dofile(HERE .. '/ext/Server/SquadLeaderAI.lua')
+local executor = setmetatable({}, CommanderExecutor)
+
+-- transport names: RealityMod's transports yes, armour and air no
+local isT = SquadLeaderAI._IsTransportName
+assert(isT('Vehicles/HumveeArmored/HumveeArmored') and isT('Vehicles/GAZ-3937_Vodnik/GAZ-3937_Vodnik') and isT('Vehicles/MTVR/MTVR_Transport'))
+assert(not isT('Vehicles/LAV25/LAV25') and not isT('Vehicles/T90/T90') and not isT('Vehicles/M1A2/M1A2') and not isT('Vehicles/BTR90/BTR90'))
+assert(not isT('Vehicles/AH1Z/AH1Z') and not isT(nil) and not isT(''))
+
+local function bot(x, z, y, driver)
+	local vehicle = { transform = { trans = Vec3(x, y or 160, z) } }
+	return { m_Player = { soldier = {}, controlledControllable = vehicle, controlledEntryId = driver == false and 1 or 0 }, m_RouteSeed = 1 }
+end
+-- not the driver
+local pts, why = executor:RouteVehicle(bot(2, 0, nil, false), Vec3(380, 160, 0)); assert(pts == nil and why == 'not the vehicle driver')
+-- too far from drivable ground
+pts, why = executor:RouteVehicle(bot(2, 40), Vec3(380, 160, 0)); assert(pts == nil and why:find('no drivable ground within 25 m'))
+-- on another level
+pts, why = executor:RouteVehicle(bot(2, 0, 170), Vec3(380, 160, 0)); assert(pts == nil and why:find('another level'))
+-- the target lies in the other part: the route ends at the part's closest point, with the corner kept and
+-- no entry point (the vehicle is already on the mesh)
+local reach, note
+pts, reach, note = executor:RouteVehicle(bot(2, 0), Vec3(380, 160, 0))
+assert(pts and #pts == 2 and pts[1].Position.x == -10 and pts[2].Position.x == 200 and reach.x == 200, 'corner preserved, end in own part')
+assert(note:find('198 m of driving ends 180 m from the objective'), note)
+-- entry point prepended when the vehicle sits a few metres off the mesh
+pts = executor:RouteVehicle(bot(0, 12), Vec3(380, 160, 0))
+assert(pts and #pts == 3 and pts[1].Position.x == 0 and pts[1].Position.z == 0 and pts[2].Position.x == -10)
+-- insufficient progress: from x=150 the drivable ground (entered at 140, ending at 200) gets only 50 m closer
+pts, why = executor:RouteVehicle(bot(150, 0), Vec3(380, 160, 0)); assert(pts == nil and why:find('only 50 m closer'), why)
+print('PASS: transport names, vehicle route attachment/part/progress/entry/corners')
