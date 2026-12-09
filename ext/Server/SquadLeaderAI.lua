@@ -968,10 +968,29 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 					for l_Name, l_State in pairs(g_BotStates.States) do if l_State == p_Leader.m_ActiveState then s_State = l_Name end end
 				end
 				local s_Velocity = PhysicsEntity(s_Entity).velocity
-				return string.format('state %s remote %s points %d target %s speed-mode %s seat %s vehicle speed %.1f wait %.1f moved %s',
+				-- where it stands, where it wants to go, and whether that point is ahead of the nose (dot) or
+				-- blocked (a physics raycast from the vehicle towards the point hits something before it)
+				local s_Next = p_Leader._TargetPoint and p_Leader._TargetPoint.Position or nil
+				local s_Geometry = ''
+				if s_Next ~= nil then
+					local s_Forward = s_Entity.transform.forward
+					local s_Dx, s_Dz = s_Next.x - s_VehiclePos.x, s_Next.z - s_VehiclePos.z
+					local s_Len = math.max(0.01, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
+					local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_Len
+					local s_Hit = 'no hit'
+					local s_From = Vec3(s_VehiclePos.x, s_VehiclePos.y + 1.0, s_VehiclePos.z)
+					local s_To = Vec3(s_Next.x, s_Next.y + 1.0, s_Next.z)
+					local s_Ray = RaycastManager:Raycast(s_From, s_To, RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll | RayCastFlags.CheckDetailMesh)
+					if s_Ray ~= nil and s_Ray.rigidBody ~= nil then
+						s_Hit = string.format('hit %.0f m out at (%.0f,%.0f,%.0f)', s_Ray.position:Distance(s_From), s_Ray.position.x, s_Ray.position.y, s_Ray.position.z)
+					end
+					s_Geometry = string.format(' at (%.0f,%.0f,%.0f) next (%.0f,%.0f,%.0f) %.0f m dot %.2f %s', s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z,
+						s_Next.x, s_Next.y, s_Next.z, s_Len, s_Dot, s_Hit)
+				end
+				return string.format('state %s remote %s points %d target %s speed-mode %s seat %s vehicle speed %.1f wait %.1f moved %s%s',
 					s_State, tostring(p_Leader._RemoteWalk and p_Leader._RemoteWalk.CommandId), #(p_Leader._FollowWayPoints or {}),
 					tostring(p_Leader._TargetPoint ~= nil), tostring(p_Leader.m_ActiveSpeedValue), tostring(p_Leader.m_Player.controlledEntryId),
-					math.sqrt(s_Velocity.x ^ 2 + s_Velocity.z ^ 2), tonumber(p_Leader._VehicleWaitTimer) or -1, tostring(s_Ride.Moved))
+					math.sqrt(s_Velocity.x ^ 2 + s_Velocity.z ^ 2), tonumber(p_Leader._VehicleWaitTimer) or -1, tostring(s_Ride.Moved), s_Geometry)
 			end)
 			m_Logger:Write(string.format('squad %d/%d ride: %s', p_State.Team, p_State.Squad, s_Ok and s_Line or ('error ' .. tostring(s_Line))))
 		end
@@ -995,8 +1014,8 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			return true
 		end
 		if s_Stuck or s_Arrived then
-			m_Logger:Write(string.format('squad %d/%d: %s, dismounting %d m from the objective', p_State.Team, p_State.Squad,
-				s_Stuck and 'vehicle stuck' or 'arrived', math.floor(_Flat(s_VehiclePos, p_Target))))
+			m_Logger:Write(string.format('squad %d/%d: %s, dismounting %d m from the objective at (%.0f,%.0f,%.0f)', p_State.Team, p_State.Squad,
+				s_Stuck and 'vehicle stuck' or 'arrived', math.floor(_Flat(s_VehiclePos, p_Target)), s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z))
 			s_Ride.Stage = 'dismount'
 		end
 		return true
