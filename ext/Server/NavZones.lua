@@ -111,6 +111,7 @@ end
 function NavZones:Clear()
 	self._VehicleCheck = nil
 	self._VehicleCheckDone = nil
+	self._WallScan = nil
 	---@type table<string, NavZone>
 	self._Zones = {}
 	---@type NavZone|nil
@@ -712,6 +713,16 @@ local VEHICLE_CHECK_PER_CALL = 120
 local VEHICLE_WALL_NORMAL_Y = 0.6
 local VEHICLE_HALF_WIDTH = 2.5 -- metres: the flank rays; a BTR is 2.9 m wide and a driver steering onto a segment swings a metre either side (1.5 still brushed base walls)
 
+-- Ground truth for a base: after the edge check, every 2 m cell of these boxes is probed for the ground and
+-- rayed 2 m along +x and +z at VEHICLE_RAY_HEIGHT; the hit points are logged ('vehicle wall scan: x,z ...') and
+-- render over the minimap as the walls the engine actually has. The US vehicle park on XP1_001 exists in no
+-- offline source; its exit was found by this scan, not by guessing. {x0, z0, x1, z1, ground y}.
+local VEHICLE_WALL_SCAN = {
+	XP1_001 = { { 190, 320, 300, 410, 165 }, { 200, -330, 290, -180, 154 }, { 30, 240, 90, 330, 165 } },
+}
+local VEHICLE_WALL_SCAN_STEP = 2.0
+local VEHICLE_WALL_SCAN_PER_CALL = 100
+
 local function _StaticWallHit(p_Hits)
 	if p_Hits == nil or #p_Hits == 0 then return nil end
 	local s_Hit = p_Hits[1]
@@ -727,7 +738,8 @@ end
 ---@return boolean done
 function NavZones:VehicleCheckStep()
 	local s_Mesh = self._VehicleMesh
-	if s_Mesh == nil or self._VehicleCheckDone then return true end
+	if s_Mesh == nil then return true end
+	if self._VehicleCheckDone then return self:_WallScanStep() end
 	if self._VehicleCheck == nil then
 		local s_List = {}
 		for l_A = 1, #s_Mesh.Points do
@@ -813,7 +825,14 @@ function NavZones:VehicleCheckStep()
 				end
 			end
 			if #s_Mid > 0 then m_CheckLogger:Write('vehicle edges removed: ' .. table.concat(s_Mid, ' ')) end
-			return true
+			-- the wall scan of the bases follows (budgeted as well)
+			local s_LevelOk, s_Level = pcall(function() return SharedUtils:GetLevelName() or '' end)
+			for l_Name, l_Boxes in pairs(VEHICLE_WALL_SCAN) do
+				if s_LevelOk and s_Level:find(l_Name, 1, true) then
+					self._WallScan = { Boxes = l_Boxes, Box = 1, I = 0, J = 0, Hits = {}, Count = 0, Cells = 0, Since = SharedUtils:GetTime() }
+				end
+			end
+			return self._WallScan == nil
 		end
 		local s_A, s_B = s_Points[s_Item.A], s_Points[s_Item.B]
 		local s_Chain = { Vec3(s_A.X, s_A.Y, s_A.Z) }
@@ -868,6 +887,52 @@ function NavZones:VehicleCheckStep()
 			end
 		end
 		s_Check.Index = s_Check.Index + 1
+	end
+	return false
+end
+
+---One budgeted step of the wall scan (see VEHICLE_WALL_SCAN); true when there is nothing (left) to scan.
+function NavZones:_WallScanStep()
+	local s_Scan = self._WallScan
+	if s_Scan == nil or s_Scan.Done then return true end
+	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
+	local s_Budget = VEHICLE_WALL_SCAN_PER_CALL
+	while s_Budget > 0 do
+		local s_Box = s_Scan.Boxes[s_Scan.Box]
+		if s_Box == nil then
+			if #s_Scan.Hits > 0 then m_CheckLogger:Write('vehicle wall scan: ' .. table.concat(s_Scan.Hits, ' ')) end
+			m_CheckLogger:Write(string.format('vehicle wall scan done: %d boxes, %d cells, %d hits, %.1f s', #s_Scan.Boxes, s_Scan.Cells, s_Scan.Count, SharedUtils:GetTime() - s_Scan.Since))
+			s_Scan.Done = true
+			return true
+		end
+		local s_X = s_Box[1] + s_Scan.I * VEHICLE_WALL_SCAN_STEP
+		local s_Z = s_Box[2] + s_Scan.J * VEHICLE_WALL_SCAN_STEP
+		if s_X > s_Box[3] then
+			s_Scan.I = 0; s_Scan.J = s_Scan.J + 1
+		elseif s_Z > s_Box[4] then
+			s_Scan.Box = s_Scan.Box + 1; s_Scan.I = 0; s_Scan.J = 0
+		else
+			s_Scan.I = s_Scan.I + 1
+			s_Scan.Cells = s_Scan.Cells + 1
+			s_Budget = s_Budget - 1
+			pcall(function()
+				local s_Down = RaycastManager:CollisionRaycast(Vec3(s_X, s_Box[5] + 8.0, s_Z), Vec3(s_X, s_Box[5] - 8.0, s_Z), 1, 0, s_Flags)
+				if s_Down == nil or #s_Down == 0 or s_Down[1].position == nil then return end
+				local s_Y = s_Down[1].position.y + VEHICLE_RAY_HEIGHT
+				for _, l_Dir in ipairs({ { VEHICLE_WALL_SCAN_STEP, 0 }, { 0, VEHICLE_WALL_SCAN_STEP } }) do
+					local s_Hits = RaycastManager:CollisionRaycast(Vec3(s_X, s_Y, s_Z), Vec3(s_X + l_Dir[1], s_Y, s_Z + l_Dir[2]), 1, 0, s_Flags)
+					local s_Kind, s_Where = _StaticWallHit(s_Hits)
+					if s_Kind ~= nil and s_Where ~= nil then
+						s_Scan.Count = s_Scan.Count + 1
+						s_Scan.Hits[#s_Scan.Hits + 1] = string.format('%.1f,%.1f', s_Where.x, s_Where.z)
+						if #s_Scan.Hits >= 80 then
+							m_CheckLogger:Write('vehicle wall scan: ' .. table.concat(s_Scan.Hits, ' '))
+							s_Scan.Hits = {}
+						end
+					end
+				end
+			end)
+		end
 	end
 	return false
 end
