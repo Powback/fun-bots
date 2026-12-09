@@ -21,6 +21,9 @@ local NOW = 100.0
 SharedUtils = { GetTime = function() return NOW end }
 local velocity = { x = 0, y = 0, z = 0 }
 PhysicsEntity = function() return { velocity = velocity } end
+local noseHits = {}
+RaycastManager = { CollisionRaycast = function() return noseHits end }
+RayCastFlags = { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 4 }
 for _, m in ipairs({ 'Vehicles', 'NodeCollection', '__shared/Utilities', 'PathSwitcher', 'BotManager', 'GameDirector', 'Globals', 'NavZones', 'PluginManager' }) do
 	package.preload[m] = function() return setmetatable({}, { __index = function() return function() end end }) end
 end
@@ -80,14 +83,20 @@ velocity = { x = 0, y = 0, z = 5.0 }
 NOW = 107.0; vm:_UpdateRemoteDrive(b); assert(b._RemoteStallSince == nil and b._RemoteReversals == 0)
 
 -- 4b. a point well behind and the vehicle moving backwards: the reverse is kept up beyond its 4 s
+noseHits = { { position = Vec3(0, 0, 5) } }
 local d = bot({ pt(0, -20), pt(0, -60) }); velocity = { x = 0, y = 0, z = -1.0 }
 NOW = 300.0; vm:_UpdateRemoteDrive(d); assert(d.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and d._RemoteReverseSteer == true)
 NOW = 303.5; vm:_UpdateRemoteDrive(d); NOW = 304.5; vm:_UpdateRemoteDrive(d)
 assert(d.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and d._RemoteReverseUntil >= 305.0, 'keeps backing while the point is behind and it moves')
 velocity = { x = 0, y = 0, z = 0 }
 NOW = 310.0; vm:_UpdateRemoteDrive(d); assert(d._RemoteReverseUntil == nil or d.m_ActiveSpeedValue == BotMoveSpeeds.Normal or d.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
--- 4. the point behind the vehicle while slow: backs up at once (the old rule)
+-- 4. the point behind the vehicle while slow and the nose BLOCKED: backs up at once; with room ahead it turns forward
+noseHits = { { position = Vec3(0, 0, 5) } }
 b = bot({ pt(0, -20), pt(0, -60) })
 velocity = { x = 0, y = 0, z = 0 }
 NOW = 200.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
+-- 5. the point behind but nothing ahead: a forward U-turn, no reverse
+noseHits = {}
+local e = bot({ pt(0, -20), pt(0, -60) }); velocity = { x = 0, y = 0, z = 0.5 }
+NOW = 400.0; vm:_UpdateRemoteDrive(e); assert(e.m_ActiveSpeedValue == BotMoveSpeeds.Normal and e._RemoteReverseUntil == nil, 'forward U-turn with room ahead')
 print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind')

@@ -475,9 +475,24 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	local s_Dot, s_Length = dotTo(s_Points[1])
 	local s_Velocity = PhysicsEntity(s_Vehicle).velocity
 	local s_Speed = math.sqrt(s_Velocity.x * s_Velocity.x + s_Velocity.z * s_Velocity.z)
+	-- The point behind and room ahead: a forward U-turn at full lock (the vehicles turn well going forward,
+	-- 6 m/s measured; backing along a route they do at 1-2 m/s and keep the point behind). Only a blocked nose
+	-- (a body within 6 m straight ahead, checked twice a second) or standing still makes the vehicle back up.
 	if s_Length > 1.0 and s_Dot < -0.1 and s_Speed < 2.0 and p_Bot._RemoteReverseUntil == nil then
-		p_Bot._RemoteReverseUntil = s_Now + REMOTE_DRIVE_REVERSE_MAX
-		p_Bot._RemoteReverseSteer = true
+		if s_Now - (p_Bot._RemoteNoseCheckAt or -10.0) > 0.5 then
+			p_Bot._RemoteNoseCheckAt = s_Now
+			local s_Ok, s_Hits = pcall(function()
+				local s_From = Vec3(s_Here.x + s_Forward.x * 3.5, s_Here.y + 1.0, s_Here.z + s_Forward.z * 3.5)
+				local s_To = Vec3(s_Here.x + s_Forward.x * 9.0, s_Here.y + 1.0, s_Here.z + s_Forward.z * 9.0)
+				return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
+			end)
+			p_Bot._RemoteNoseBlocked = s_Ok and s_Hits ~= nil and #s_Hits > 0
+		end
+		if p_Bot._RemoteNoseBlocked then
+			p_Bot._RemoteReverseUntil = s_Now + REMOTE_DRIVE_REVERSE_MAX
+			p_Bot._RemoteReverseSteer = true
+			p_Bot._RemoteReverseTurn = -(p_Bot._RemoteReverseTurn or -1)
+		end
 	end
 	if p_Bot._RemoteReverseUntil == nil then
 		-- standing (or crawling at full steering lock) with the throttle on: the point is beside the parking bay
