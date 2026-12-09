@@ -83,6 +83,7 @@ require('CommanderExecutor')
 require('SquadLeaderAI')
 require('CommanderAI')
 require('BotDebugPublisher')
+require('Suppression')
 ---@type AimEvaluation
 local m_AimEvaluation = require('AimEvaluation')
 ---@type ServerRaycasts

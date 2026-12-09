@@ -1480,6 +1480,14 @@ end
 ---@param p_DeltaTime number
 function Bot:UpdateShootMovement(p_DeltaTime)
 	self._DefendTimer = 0.0
+	-- pinned (Suppression.lua): fights crouched, whatever its attack mode was
+	if self.m_Pinned and self._AttackMode ~= BotAttackModes.Crouch then
+		self._AttackModeBeforePinned = self._AttackMode
+		self._AttackMode = BotAttackModes.Crouch
+	elseif not self.m_Pinned and self._AttackModeBeforePinned ~= nil then
+		self._AttackMode = self._AttackModeBeforePinned
+		self._AttackModeBeforePinned = nil
+	end
 	-- Shoot MoveMode.
 	if self._AttackMode == BotAttackModes.RandomNotSet then
 		if Config.BotAttackMode ~= BotAttackModes.RandomNotSet then
@@ -1586,8 +1594,14 @@ end
 local MANOEUVRE_COMMANDS = { ['sl:flank'] = true, ['sl:assault'] = true, ['sl:moveup'] = true, ['sl:cover'] = true, ['sl:catchup'] = true }
 local MANOEUVRE_CLOSE = 8.0 -- metres: closer than this the bot stops and fights
 
+-- moving to cover and rejoining go on even when pinned: they are the answer to being pinned
+local PINNED_MAY_MOVE = { ['sl:cover'] = true, ['sl:catchup'] = true }
+
 function Bot:ShouldPushWhileShooting()
 	local s_Walk = self._RemoteWalk
+	if self.m_Pinned and s_Walk ~= nil and MANOEUVRE_COMMANDS[s_Walk.CommandId] and not PINNED_MAY_MOVE[s_Walk.CommandId] then
+		return false -- pinned (Suppression.lua): stays where it is and fights
+	end
 	if s_Walk ~= nil and MANOEUVRE_COMMANDS[s_Walk.CommandId] and self.m_Player.soldier ~= nil and not self.m_KnifeMode
 		and #(self._FollowWayPoints or {}) > 0 then
 		local s_Weapon = self.m_ActiveWeapon

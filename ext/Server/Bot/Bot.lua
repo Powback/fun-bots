@@ -72,6 +72,8 @@ function Bot:__init(p_Player)
 	self.m_Reaction = 0.0
 	-- 0 = best, 1 = worst aim.
 	self.m_Inaccuracy = 0.0
+	-- Suppression.lua: 0-1 for the fire the bot is taking, and whether it is pinned
+	self.m_Suppression, self.m_PinnedFor, self.m_Pinned = 0.0, 0.0, false
 	self.m_PrefWeapon = ""
 	self.m_PrefVehicle = ""
 

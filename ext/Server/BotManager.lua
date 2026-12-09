@@ -469,6 +469,7 @@ function BotManager:OnSoldierDamage(p_HookCtx, p_Soldier, p_Info, p_GiverInfo)
 		local s_HitBot = self:GetBotById(p_Soldier.player.id)
 		if s_HitBot then
 			s_HitBot:AddAimFlinch()
+			if g_Suppression ~= nil then g_Suppression:OnHit(s_HitBot) end
 		end
 
 		if p_GiverInfo and p_GiverInfo.giver then

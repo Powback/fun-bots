@@ -349,6 +349,9 @@ function Bot:ResetSpawnVars()
 		}
 		self.m_Input:SetLevel(l_EIA, 0.0)
 	end
+	-- Suppression.lua: a fresh soldier is not suppressed
+	self.m_Suppression, self.m_PinnedFor, self.m_Pinned = 0.0, 0.0, false
+	self._AttackModeBeforePinned = nil
 end
 
 ---@param p_FlagValue integer|BotActionFlags|nil

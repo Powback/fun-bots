@@ -48,7 +48,8 @@ end
 ---@param p_AimError number
 ---@return number
 function Bot:GetAimErrorScale(p_AimError)
-	return p_AimError / Registry.BOT.AIM_ERROR_REFERENCE
+	-- suppression (Suppression.lua): a bot under fire aims worse, up to three times the error when fully suppressed
+	return p_AimError / Registry.BOT.AIM_ERROR_REFERENCE * (1.0 + 2.0 * (self.m_Suppression or 0.0))
 end
 
 ---Movement of the target, as the bot perceives it. It follows the real movement with a delay, so the bot notices
