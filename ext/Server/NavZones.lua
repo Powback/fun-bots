@@ -792,7 +792,8 @@ end
 -- the depth-2 node, 4 m samples, while the engine's ground there has finer detail no resource we can decode
 -- carries), the bake takes its heights from the engine's own terrain, measured here: per grid cell a ray down
 -- from 400 m; a hit on anything but terrain is passed through (rays from 0.3 m under it) until the terrain
--- answers. One line per grid row: 'terrain truth: <level> <x0> <z> <step> h,h,h,...' (blank = no terrain hit).
+-- answers. Per grid row, lines of up to 100 values: 'terrain truth: <level> <x0> <z> <step> <first column> h,h,...'
+-- (blank = no terrain hit).
 -- {x0, z0, x1, z1, step}
 local TERRAIN_DUMP = { XP1_001 = { { 0, 0, 512, 512, 1.0 } } }
 local TERRAIN_DUMP_PER_CALL = 400
@@ -828,7 +829,12 @@ function NavZones:_TerrainDumpStep()
 		local s_X = s_Box[1] + s_T.I * s_Step
 		local s_Z = s_Box[2] + s_T.J * s_Step
 		if s_X > s_Box[3] then
-			m_CheckLogger:Write(string.format('terrain truth: %s %.2f %.2f %.2f %s', s_T.Level, s_Box[1], s_Z, s_Step, table.concat(s_T.Row, ',')))
+			-- 100 values per line with the column they start at: the server log truncates long lines (513 values
+			-- arrived as 135 in the first measurement)
+			for l_First = 1, #s_T.Row, 100 do
+				m_CheckLogger:Write(string.format('terrain truth: %s %.2f %.2f %.2f %d %s', s_T.Level, s_Box[1], s_Z, s_Step, l_First - 1,
+					table.concat(s_T.Row, ',', l_First, math.min(#s_T.Row, l_First + 99))))
+			end
 			s_T.Row = {}
 			s_T.I = 0; s_T.J = s_T.J + 1
 			if s_Box[2] + s_T.J * s_Step > s_Box[4] then s_T.Box = s_T.Box + 1; s_T.J = 0 end
