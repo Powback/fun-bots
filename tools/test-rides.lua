@@ -21,6 +21,7 @@ Vec3 = function(x, y, z)
 		Clone = function(a) return Vec3(a.x, a.y, a.z) end }
 end
 package.preload['BotManager'] = function() return {} end
+package.preload['BotSpawner'] = function() return {} end
 package.preload['__shared/Utilities'] = function() return { GetTime = function() return 0 end } end
 package.preload['PluginManager'] = function() return {} end
 package.preload['Vehicles'] = function() return { GetVehicleByEntity = function() return nil end, GetVehicleNameOfEntity = function(_, e) return e.name end } end
