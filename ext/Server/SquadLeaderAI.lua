@@ -425,6 +425,24 @@ local function _FlankPoint(p_From, p_Enemy)
 end
 
 ---Runs the contact drill when the squad is in contact. true = the drill owns the squad this tick.
+---One line per contact, for the round report (the research's step 1: measure every contact before any tactic
+---changes, so each change can be compared): outcome (over, timeout, taken, wiped), duration, members at start and
+---end, distinct enemies seen and how many of them are dead now, time until the first base-of-fire member stood at
+---its cover point, covering-fire bursts, and how far the flank got (none, flank, assault, taken).
+function SquadLeaderAI:_ContactReport(p_State, p_Contact, p_EndAlive, p_Now, p_Outcome)
+	local s_R = p_Contact.Report
+	if s_R == nil then return end
+	local s_Seen, s_Dead = 0, 0
+	for _, l_Player in pairs(s_R.Seen) do
+		s_Seen = s_Seen + 1
+		local s_Ok, s_Alive = pcall(function() return l_Player.soldier ~= nil end)
+		if s_Ok and not s_Alive then s_Dead = s_Dead + 1 end
+	end
+	m_Logger:Write(string.format('CONTACT REPORT team %d squad %d: outcome %s, %d s, members %d -> %d (lost %d), enemies seen %d, dead now %d, first in cover %s, bursts %d, flank %s',
+		p_State.Team, p_State.Squad, p_Outcome, math.floor(p_Now - p_Contact.Since), s_R.Start, p_EndAlive, math.max(0, s_R.Start - p_EndAlive),
+		s_Seen, s_Dead, s_R.CoverFirst and string.format('%.1f s', s_R.CoverFirst) or '-', s_R.Bursts, s_R.FlankReached))
+end
+
 function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	local s_Positions, s_Players = _Sightings(p_State.Team, p_Alive)
 	local s_Contact = p_State.Contact
@@ -448,7 +466,8 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	if #s_Positions > 0 then
 		local s_Enemy = _Centroid(s_Positions)
 		if s_Contact == nil then
-			s_Contact = { Since = p_Now, Roles = {}, Cover = {}, Flank = {}, Suppress = {} }
+			s_Contact = { Since = p_Now, Roles = {}, Cover = {}, Flank = {}, Suppress = {},
+				Report = { Start = #p_Alive, Seen = {}, Bursts = 0, CoverFirst = nil, FlankReached = 'none' } }
 			p_State.Contact = s_Contact
 			m_Logger:Write(string.format('squad %d/%d: CONTACT %d enemies at (%d, %d), %d of us', p_State.Team, p_State.Squad,
 				#s_Positions, math.floor(s_Enemy.x), math.floor(s_Enemy.z), #p_Alive))
@@ -458,12 +477,17 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 		s_Contact.Enemy = s_Enemy
 		s_Contact.Players = s_Players
 		s_Contact.LastSeen = p_Now
+		if s_Contact.Report ~= nil then
+			for l_Id, l_Player in pairs(s_Players) do s_Contact.Report.Seen[l_Id] = l_Player end
+		end
 	elseif s_Contact == nil then
 		return false
 	elseif p_Now - s_Contact.LastSeen > CONTACT_MEMORY then
 		-- over: everybody back to the leader, then on with the objective
 		m_Logger:Write(string.format('squad %d/%d: contact %s after %d s, pushing on', p_State.Team, p_State.Squad,
 			s_Contact.TimedOut and 'held too long' or 'over', math.floor(p_Now - s_Contact.Since)))
+		self:_ContactReport(p_State, s_Contact, #p_Alive, p_Now,
+			(s_Contact.Flank and s_Contact.Flank.Stage == 'done') and 'taken' or (s_Contact.TimedOut and 'timeout' or 'over'))
 		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'clear',
 			s_Contact.TimedOut and 'pushing through' or 'contact over, moving on', 0, 0, 0)
 		for _, l_Bot in ipairs(p_Alive) do
@@ -512,6 +536,11 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 				_Hold(l_Bot, 'cover')
 			end
 		end
+		local s_Now_Cover = s_Contact.Cover[s_Id]
+		if s_Contact.Report ~= nil and s_Contact.Report.CoverFirst == nil and s_Now_Cover ~= nil and s_Now_Cover.Point ~= nil
+			and _Flat(_Pos(l_Bot), s_Now_Cover.Point) <= 2.0 then
+			s_Contact.Report.CoverFirst = p_Now - s_Contact.Since
+		end
 		-- covering fire: lost the target, keep the enemy's last known position under fire for a burst
 		if l_Bot._ShootPlayer == nil then
 			local s_Burst = s_Contact.Suppress[s_Id]
@@ -519,6 +548,7 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 				for _, l_Player in pairs(s_Contact.Players or {}) do
 					if l_Player.soldier ~= nil and l_Bot:ShootAt(l_Player, true) then
 						s_Contact.Suppress[s_Id] = p_Now
+						if s_Contact.Report ~= nil then s_Contact.Report.Bursts = s_Contact.Report.Bursts + 1 end
 						break
 					end
 				end
@@ -545,6 +575,7 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 			s_Flank.Enemy = s_Enemy:Clone()
 			s_Flank.At = p_Now
 			s_Flank.Stage = 'flank'
+			if s_Contact.Report ~= nil and s_Contact.Report.FlankReached == 'none' then s_Contact.Report.FlankReached = 'flank' end
 			_Unfollow(p_State, s_Lead)
 			if s_Flank.Point == nil or not _Walk(s_Lead, 'flank', s_Flank.Point) then
 				s_Flank.Stage = 'assault'
@@ -556,11 +587,13 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 			if s_Flank.Best == nil or s_D < s_Flank.Best then s_Flank.Best = s_D end
 		elseif s_Flank.Stage == 'flank' and _Flat(_Pos(s_Lead), s_Flank.Point) < 6.0 then
 			s_Flank.Stage = 'assault'
+			if s_Contact.Report ~= nil then s_Contact.Report.FlankReached = 'assault' end
 			_Walk(s_Lead, 'assault', s_Enemy)
 			m_Logger:Write(string.format('squad %d/%d: %s assaults from the flank', p_State.Team, p_State.Squad, s_Lead.m_Player.name))
 		elseif s_Flank.Stage == 'assault' and _Flat(_Pos(s_Lead), s_Enemy) < 10.0 then
 			-- the assault is on the position: the base of fire moves up, the contact is over next tick
 			s_Flank.Stage = 'done'
+			if s_Contact.Report ~= nil then s_Contact.Report.FlankReached = 'taken' end
 			for _, l_Bot in ipairs(s_Fire) do _Walk(l_Bot, 'moveup', s_Enemy) end
 			s_Contact.Since = p_Now - CONTACT_MAX - 1.0
 			m_Logger:Write(string.format('squad %d/%d: position taken, moving up', p_State.Team, p_State.Squad))
@@ -1417,6 +1450,10 @@ function SquadLeaderAI:_Update(p_State, p_Now)
 	local s_Objective = p_State.Objective
 	local s_All, s_Alive = _Members(p_State.Team, p_State.Squad)
 	if #s_Alive == 0 then
+		if p_State.Contact ~= nil then
+			self:_ContactReport(p_State, p_State.Contact, 0, p_Now, 'wiped')
+			p_State.Contact = nil
+		end
 		self:_ReleaseRide(p_State)
 		if s_Objective ~= nil and #s_All > 0 and not p_State.Done then _Report(p_State, 'failed', 'squad wiped out') end
 		p_State.Phase = s_Objective and 'gather' or 'idle'
