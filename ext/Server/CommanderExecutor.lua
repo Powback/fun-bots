@@ -318,7 +318,23 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 		return nil, 'not the vehicle driver'
 	end
 	local s_Here = s_Vehicle.transform.trans
-	local s_From = m_NavZones:Closest(s_Mesh, s_Here, nil, VEHICLE_ATTACH)
+	-- Start at a mesh point AHEAD of the nose when there is one within reach: a parked vehicle given the
+	-- closest point behind it backed along its route or oscillated between reverse and forward (measured
+	-- at both XP1_001 mains). The closest point is the fallback.
+	local s_From = nil
+	local s_Forward = s_Vehicle.transform.forward
+	local s_Candidates = m_NavZones:PointsAround(s_Mesh, s_Here, VEHICLE_ATTACH) or {}
+	local s_BestAhead = nil
+	for _, l_Index in ipairs(s_Candidates) do
+		local l_Point = s_Mesh.Points[l_Index]
+		local s_Dx, s_Dz = l_Point.X - s_Here.x, l_Point.Z - s_Here.z
+		local s_D = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
+		if s_D > 3.0 and s_D <= VEHICLE_ATTACH and math.abs(l_Point.Y - s_Here.y) <= 2.5 then
+			local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_D
+			if s_Dot > 0.2 and (s_BestAhead == nil or s_D < s_BestAhead) then s_BestAhead, s_From = s_D, l_Index end
+		end
+	end
+	if s_From == nil then s_From = m_NavZones:Closest(s_Mesh, s_Here, nil, VEHICLE_ATTACH) end
 	if s_From == nil then return nil, string.format('no drivable ground within %d m', VEHICLE_ATTACH) end
 	local s_First = s_Mesh.Points[s_From]
 	if math.abs(s_First.Y - s_Here.y) > 2.5 then return nil, 'the drivable ground is on another level' end

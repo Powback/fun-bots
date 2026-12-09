@@ -39,6 +39,11 @@ local nav = {
 		return best
 	end,
 	Route = function(_, _, a, b) return { a, b } end,
+	PointsAround = function(_, mesh, pos, range)
+		local out = {}
+		for i, p in ipairs(mesh.Points) do if (p.X - pos.x) ^ 2 + (p.Z - pos.z) ^ 2 <= range * range then out[#out + 1] = i end end
+		return out
+	end,
 	Positions = function(_, mesh, route) local b = mesh.Points[route[#route]]; return { { Position = Vec3(-10, 160, 0) }, { Position = Vec3(b.X, b.Y, b.Z) } } end,
 }
 package.preload['NavZones'] = function() return nav end
@@ -54,7 +59,7 @@ assert(not isT('Vehicles/LAV25/LAV25') and not isT('Vehicles/T90/T90') and not i
 assert(not isT('Vehicles/AH1Z/AH1Z') and not isT(nil) and not isT(''))
 
 local function bot(x, z, y, driver)
-	local vehicle = { transform = { trans = Vec3(x, y or 160, z) } }
+	local vehicle = { transform = { trans = Vec3(x, y or 160, z), forward = Vec3(0, 0, 1) } }
 	return { m_Player = { soldier = {}, controlledControllable = vehicle, controlledEntryId = driver == false and 1 or 0 }, m_RouteSeed = 1 }
 end
 -- not the driver
