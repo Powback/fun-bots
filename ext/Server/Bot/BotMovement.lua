@@ -1581,7 +1581,9 @@ end
 -- route and fires on the move instead of stopping to fight. Attempt 43: 27 of 37 flanks never left the 'flank'
 -- stage, the leads got no closer than 49-88 m to their flank points: they stood and fought wherever they saw
 -- an enemy, so the base of fire's suppression covered nobody's movement.
-local MANOEUVRE_COMMANDS = { ['sl:flank'] = true, ['sl:assault'] = true, ['sl:moveup'] = true }
+-- Attempts 45-48: the base of fire's cover was 5-15 m away but reached in 10-40 s, because a bot ordered to cover
+-- stopped to fight wherever it saw an enemy. Moving to cover (and a straggler rejoining) is a move under fire too.
+local MANOEUVRE_COMMANDS = { ['sl:flank'] = true, ['sl:assault'] = true, ['sl:moveup'] = true, ['sl:cover'] = true, ['sl:catchup'] = true }
 local MANOEUVRE_CLOSE = 8.0 -- metres: closer than this the bot stops and fights
 
 function Bot:ShouldPushWhileShooting()
