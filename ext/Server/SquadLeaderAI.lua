@@ -49,6 +49,8 @@ local FLANK_OFFSET = 18.0      -- metres beside the enemy the manoeuvre element 
 local FLANK_RANGE = 50.0       -- metres from the enemy: farther, the manoeuvre element first bounds cover to cover
 local BOUND_STEP = 22.0        -- metres per bound toward the enemy (Advance-Cover, the squad-tactics research)
 local BOUND_TIME = 20.0        -- seconds a bound may take before the next one is planned
+local FALL_BACK = 30.0         -- metres away from the enemy a beaten squad falls back to (the research: Fall back)
+local FALL_BACK_TIME = 25.0    -- seconds a fall back may take; then the contact ends and the squad regroups
 local CONTACT_JOIN = 60.0      -- metres from the leader: farther members (just respawned at a main) take no role in the
                                -- drill, they move to the leader (attempt 44: flank leads 100-356 m from their flank point)
 local FORMATION_EVERY = 2.5    -- seconds between formation slot updates on the move
@@ -574,10 +576,15 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	-- still getting closer to its point earns up to half as much again)
 	local s_Limit = CONTACT_MAX
 	if s_Contact ~= nil and s_Contact.Flank ~= nil and s_Contact.Flank.Progressing then s_Limit = CONTACT_MAX * 1.5 end
-	if s_Contact ~= nil and p_Now - s_Contact.Since > s_Limit then
+	if s_Contact ~= nil and p_Now - s_Contact.Since > s_Limit and s_Contact.FallBack == nil then
 		s_Positions = {}
 		s_Contact.LastSeen = -1e9
 		s_Contact.TimedOut = true
+	end
+	-- a fall back is over when everyone is back or its time is up: the contact ends there, the squad regroups
+	if s_Contact ~= nil and s_Contact.FallBack ~= nil and (s_Contact.FallBack.Done or p_Now - s_Contact.FallBack.At > FALL_BACK_TIME) then
+		s_Positions = {}
+		s_Contact.LastSeen = -1e9
 	end
 	if #s_Positions > 0 then
 		local s_Enemy = _Centroid(s_Positions)
@@ -601,9 +608,9 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	elseif p_Now - s_Contact.LastSeen > CONTACT_MEMORY then
 		-- over: everybody back to the leader, then on with the objective
 		m_Logger:Write(string.format('squad %d/%d: contact %s after %d s, pushing on', p_State.Team, p_State.Squad,
-			s_Contact.TimedOut and 'held too long' or 'over', math.floor(p_Now - s_Contact.Since)))
+			s_Contact.FallBack and 'fell back' or (s_Contact.TimedOut and 'held too long' or 'over'), math.floor(p_Now - s_Contact.Since)))
 		self:_ContactReport(p_State, s_Contact, #p_Alive, p_Now,
-			(s_Contact.Flank and s_Contact.Flank.Stage == 'done') and 'taken' or (s_Contact.TimedOut and 'timeout' or 'over'))
+			(s_Contact.Flank and s_Contact.Flank.Stage == 'done') and 'taken' or (s_Contact.FallBack and 'fellback' or (s_Contact.TimedOut and 'timeout' or 'over')))
 		Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'clear',
 			s_Contact.TimedOut and 'pushing through' or 'contact over, moving on', 0, 0, 0)
 		for _, l_Bot in ipairs(p_Alive) do
@@ -623,6 +630,47 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 
 	local s_Enemy = s_Contact.Enemy
 	local s_Care = p_State.Care
+	-- fall back (the research's Fall back): the squad lost half its members or more and the enemies it sees still
+	-- outnumber it. Everyone moves (firing, even when pinned) to cover FALL_BACK further from the enemy; the contact
+	-- then ends and the squad regroups before its objective takes it forward again.
+	local s_Report = s_Contact.Report
+	if s_Contact.FallBack == nil and s_Report ~= nil and s_Report.Start >= 3 and (s_Report.Start - #p_Alive) * 2 >= s_Report.Start then
+		local s_Enemies = 0
+		for _, l_Player in pairs(s_Contact.Players or {}) do if l_Player.soldier ~= nil then s_Enemies = s_Enemies + 1 end end
+		if s_Enemies >= #p_Alive then
+			local s_From = _Pos(p_Leader)
+			local s_Dx, s_Dz = s_From.x - s_Enemy.x, s_From.z - s_Enemy.z
+			local s_Len = math.max(1.0, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz))
+			local s_Back = Vec3(s_From.x + s_Dx / s_Len * FALL_BACK, s_From.y, s_From.z + s_Dz / s_Len * FALL_BACK)
+			local s_Mesh = require('NavZones'):GetMesh()
+			local s_Closest = s_Mesh and require('NavZones'):Closest(s_Mesh, s_Back) or nil
+			if s_Closest ~= nil then s_Back = s_Mesh.Points[s_Closest].Position:Clone() end
+			s_Contact.FallBack = { At = p_Now, Point = s_Back, Issued = {} }
+			m_Logger:Write(string.format('squad %d/%d: falling back, %d of %d left against %d', p_State.Team, p_State.Squad, #p_Alive, s_Report.Start, s_Enemies))
+			Events:Dispatch('RMCommander:SquadReport', p_State.Team, p_State.Squad, 'fallback', 'falling back', s_Back.x, s_Back.y, s_Back.z)
+		end
+	end
+	if s_Contact.FallBack ~= nil then
+		local s_FallBack = s_Contact.FallBack
+		local s_Budget = RAYS_PER_TICK
+		local s_Back = true
+		for _, l_Bot in ipairs(p_Alive) do
+			local s_Id = l_Bot.m_Player.id
+			local s_Spot = s_FallBack.Issued[s_Id]
+			if s_Spot == nil then
+				-- cover near the fall-back point, covered from the enemy; else the point itself
+				local s_Point
+				s_Point, s_Budget = _CoverFor({ _Probe = s_FallBack.Point, m_Player = l_Bot.m_Player }, s_Enemy, s_Budget, p_Now)
+				s_Spot = s_Point or s_FallBack.Point
+				s_FallBack.Issued[s_Id] = s_Spot
+				_Unfollow(p_State, l_Bot)
+				if not _Walk(l_Bot, 'cover', s_Spot) then _Hold(l_Bot, 'cover') end
+			end
+			if _Flat(_Pos(l_Bot), s_Spot) > 3.0 then s_Back = false end
+		end
+		s_FallBack.Done = s_Back
+		return true
+	end
 	-- roles: leader and automatic rifleman = base of fire; the others = manoeuvre (with fewer than 3, all fire)
 	local s_Fire, s_Move = {}, {}
 	local s_LeaderPos = _Pos(p_Leader)

@@ -99,4 +99,28 @@ ai:_Contact(state, leader, bots, 30)
 local report
 for _, l in ipairs(logged) do if l:find('CONTACT REPORT') then report = l end end
 assert(report and report:find('bounds 2'), tostring(report))
-print('PASS: straggler rejoins without a role, the pair bounds cover to cover out of flank range, then flanks; report counts bounds')
+
+-- fall back: a new contact with five, three of them die and two enemies are still up: everyone goes to cover
+-- about 30 m away from the enemy, and once there the contact ends as 'fellback'
+enemy.soldier = { worldTransform = { trans = V(80, 0, 0) } }
+local enemy2 = { id = 98, teamId = 2, soldier = { worldTransform = { trans = V(82, 0, 0) } } }
+for _, b in ipairs(bots) do move(b, 10) end
+move(straggler, 12)
+state.Contact, state.ContactCooldown = nil, nil
+for _, b in ipairs(bots) do b._ShootPlayer = enemy end
+ai:_Contact(state, leader, bots, 100)
+assert(state.Contact and state.Contact.Report.Start == 5, 'a contact of five')
+local alive = { leader, lead }
+lead._ShootPlayer = enemy2
+ai:_Contact(state, leader, alive, 101)
+assert(state.Contact.FallBack ~= nil, 'two of five left against two: fall back')
+local fb = last(leader)
+assert(fb.tag == 'cover' and fb.at.x < 10, 'back, away from the enemy: ' .. fb.tag .. ' ' .. fb.at.x)
+assert(last(lead).tag == 'cover' and last(lead).at.x < 10)
+move(leader, last(leader).at.x); move(lead, last(lead).at.x)
+ai:_Contact(state, leader, alive, 103)
+assert(state.Contact.FallBack.Done, 'everyone back')
+ai:_Contact(state, leader, alive, 104)
+for _, l in ipairs(logged) do if l:find('CONTACT REPORT') then report = l end end
+assert(state.Contact == nil and report:find('outcome fellback'), tostring(report))
+print('PASS: straggler rejoins without a role, the pair bounds cover to cover out of flank range, then flanks; report counts bounds; a beaten squad falls back to cover and ends the contact')
