@@ -71,6 +71,7 @@ Config = {
 	MaxShootDistance = 70,				-- Meters before bots (not sniper) will start shooting at players 
 	MaxShootDistanceSniper = 150,		-- Meters before bots will start shooting at players 
 	MaxShootDistanceMissileAir = 350,	-- Meters before bots will start shooting with stingers 
+	MaxShootDistanceRocket = 150,		-- Meters before bots on foot fire a rocket or an AT missile at a ground vehicle (the generic 70 m kept every launcher silent against armour holding 150+ m off)
 	MaxDistanceShootBack = 150,			-- Meters until bots (not sniper) shoot back if hit 
 	MaxDistanceShootBackSniper = 400,	-- Meters until snipers shoot back if hit 
 	MaxShootDistancePistol = 20,		-- The distance before a bot switches to pistol if his magazine is empty (Only in auto-weapon-mode) 

@@ -85,6 +85,8 @@ function Bot:GetAttackDistance(p_ShootBackAfterHit, p_VehicleAttackMode)
 	if not g_BotStates:IsInVehicleState(self.m_ActiveState) then
 		if p_VehicleAttackMode and (p_VehicleAttackMode == VehicleAttackModes.AttackWithMissileAir) then
 			s_AttackDistance = Config.MaxShootDistanceMissileAir
+		elseif p_VehicleAttackMode and (p_VehicleAttackMode == VehicleAttackModes.AttackWithRocket or p_VehicleAttackMode == VehicleAttackModes.AttackWithMissileLand) then
+			s_AttackDistance = Config.MaxShootDistanceRocket or 150
 		elseif self.m_ActiveWeapon and self.m_ActiveWeapon.type == WeaponTypes.Sniper then
 			if p_ShootBackAfterHit then
 				s_AttackDistance = Config.MaxDistanceShootBackSniper
