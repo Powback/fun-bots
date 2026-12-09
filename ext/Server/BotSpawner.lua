@@ -1070,6 +1070,22 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 					p_Bot.m_Primary = s_Entry
 				end
 				s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name
+			elseif l_Slot == 1 then
+				-- a primary the weapon list does not know (RealityMod's AK-74, PP-19, ...): learn it from the asset,
+				-- as the gun-master path does, so the bot shoots it with its real stats
+				local s_Ok2, s_New = pcall(function()
+					local s_Parts2 = s_Weapon.name:split('/')
+					s_Parts2[#s_Parts2] = 'U_' .. s_Name
+					local s_Learned = Weapon(s_Name, '', {}, WeaponTypes.Assault, table.concat(s_Parts2, '/'))
+					s_Learned:learnStatsValues()
+					return s_Learned
+				end)
+				if s_Ok2 and s_New ~= nil then
+					p_Bot.m_Primary = s_New
+					s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '(learned)'
+				else
+					s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '?'
+				end
 			else
 				s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name .. '?'
 			end

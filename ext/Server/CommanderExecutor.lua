@@ -83,7 +83,14 @@ function CommanderExecutor:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
 		if s_Bot ~= nil then
 			local s_ReadOk, s_Summary = pcall(function() return m_BotSpawner:ReadWeaponsFromSoldier(s_Bot) end)
 			if not s_ReadOk then m_Logger:Write('weapons read failed: ' .. tostring(s_Summary))
-			elseif not self.m_WeaponsLogged then self.m_WeaponsLogged = true; m_Logger:Write('weapons read from a RealityMod soldier: ' .. tostring(s_Summary)) end
+			else
+				-- one line per distinct loadout (kits differ), not one per spawn
+				self.m_WeaponsLogged = self.m_WeaponsLogged or {}
+				if not self.m_WeaponsLogged[s_Summary] then
+					self.m_WeaponsLogged[s_Summary] = true
+					m_Logger:Write('weapons read from a RealityMod soldier: ' .. tostring(s_Summary))
+				end
+			end
 		end
 		return
 	end
