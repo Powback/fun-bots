@@ -707,7 +707,7 @@ end
 -- fence, a HESCO; not a ramp surface, not a vehicle or a soldier) removes the edge both ways. Budgeted per
 -- call from the executor's pre-update pass (~8k edges in a few seconds). Measured need: every vehicle stall
 -- of three runs on XP1_001 stood in front of something the mesh did not know.
-local VEHICLE_RAY_HEIGHT = 1.0
+local VEHICLE_RAY_HEIGHT = 0.5 -- a kerb lip (0.2 m) passes under it, a 0.6 m ledge or sandbag line does not (a Humvee at 0.2 m/s against something 1 m rays missed)
 local VEHICLE_CHECK_PER_CALL = 120
 local VEHICLE_WALL_NORMAL_Y = 0.6
 

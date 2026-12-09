@@ -994,8 +994,8 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 					local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_Len
 					local s_Hit = 'no hit'
 					-- from 4 m ahead of the origin (a ray from the origin hits the vehicle's own hull 1 m out)
-					local s_From = Vec3(s_VehiclePos.x + s_Forward.x * 4.0, s_VehiclePos.y + 1.0, s_VehiclePos.z + s_Forward.z * 4.0)
-					local s_To = Vec3(s_Next.x, s_Next.y + 1.0, s_Next.z)
+					local s_From = Vec3(s_VehiclePos.x + s_Forward.x * 4.0, s_VehiclePos.y + 0.5, s_VehiclePos.z + s_Forward.z * 4.0)
+					local s_To = Vec3(s_Next.x, s_Next.y + 0.5, s_Next.z)
 					local s_Rays = RaycastManager:CollisionRaycast(s_From, s_To, 1, 0,
 						RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll | RayCastFlags.CheckDetailMesh)
 					if s_Rays ~= nil and #s_Rays > 0 and s_Rays[1].position ~= nil then

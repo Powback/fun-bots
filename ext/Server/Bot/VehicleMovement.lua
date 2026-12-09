@@ -482,8 +482,8 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 		if s_Now - (p_Bot._RemoteNoseCheckAt or -10.0) > 0.5 then
 			p_Bot._RemoteNoseCheckAt = s_Now
 			local s_Ok, s_Hits = pcall(function()
-				local s_From = Vec3(s_Here.x + s_Forward.x * 3.5, s_Here.y + 1.0, s_Here.z + s_Forward.z * 3.5)
-				local s_To = Vec3(s_Here.x + s_Forward.x * 9.0, s_Here.y + 1.0, s_Here.z + s_Forward.z * 9.0)
+				local s_From = Vec3(s_Here.x + s_Forward.x * 3.5, s_Here.y + 0.5, s_Here.z + s_Forward.z * 3.5)
+				local s_To = Vec3(s_Here.x + s_Forward.x * 9.0, s_Here.y + 0.5, s_Here.z + s_Forward.z * 9.0)
 				return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
 			end)
 			p_Bot._RemoteNoseBlocked = s_Ok and s_Hits ~= nil and #s_Hits > 0
