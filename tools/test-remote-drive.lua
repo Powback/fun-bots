@@ -107,6 +107,11 @@ NOW = 200.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpe
 noseHits = {}
 local e = bot({ pt(0, -20), pt(0, -60) }); velocity = { x = 0, y = 0, z = 0.5 }
 NOW = 400.0; vm:_UpdateRemoteDrive(e); assert(e.m_ActiveSpeedValue == BotMoveSpeeds.Normal and e._RemoteReverseUntil == nil, 'forward U-turn with room ahead')
+-- 5b. a point on a narrow edge is reached only within 1.5 m: 3 m away it stays the target; a normal one is passed
+local n1 = bot({ pt(0, 3), pt(0, 30) }); n1._FollowWayPoints[1].Narrow = '1:2'
+vm:_UpdateRemoteDrive(n1); assert(n1._TargetPoint.Position.z == 3, 'narrow point at 3 m kept')
+local n2 = bot({ pt(0, 3), pt(0, 30) })
+vm:_UpdateRemoteDrive(n2); assert(n2._TargetPoint.Position.z == 30, 'normal point at 3 m passed')
 -- 6. circling a point 6 m to the side at 3 m/s (no skip: the next point is no better): passed after 6 s
 noseHits = {}
 local f = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 3.0 }
