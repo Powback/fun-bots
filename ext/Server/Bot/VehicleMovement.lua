@@ -436,7 +436,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 		local s_Position = s_Points[l_Index].Position
 		-- on a narrow edge (bake clearance under 2 m, the route point carries Narrow) the line is held tighter: a
 		-- 4 m reach cut the bridge chicane's curve into the hesco block (attempt 79, stuck at (-45,150,-274))
-		local s_Reach = s_Points[l_Index].Narrow ~= nil and REMOTE_DRIVE_REACHED_NARROW or REMOTE_DRIVE_REACHED
+		local s_Reach = (s_Points[l_Index].Narrow ~= nil or s_Points[l_Index].Tight) and REMOTE_DRIVE_REACHED_NARROW or REMOTE_DRIVE_REACHED
 		if (s_Position.x - s_Here.x) ^ 2 + (s_Position.z - s_Here.z) ^ 2 <= s_Reach ^ 2 then
 			s_Passed = l_Index
 		end
@@ -470,7 +470,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	while #s_Points >= 2 do
 		local s_Dot1, s_Len1 = dotTo(s_Points[1])
 		local s_Dot2 = dotTo(s_Points[2])
-		if s_Len1 < REMOTE_DRIVE_SKIP and s_Dot1 < 0.3 and s_Dot2 > s_Dot1 + 0.2 and s_Points[1].Narrow == nil and clearTo(s_Points[2]) then
+		if s_Len1 < REMOTE_DRIVE_SKIP and s_Dot1 < 0.3 and s_Dot2 > s_Dot1 + 0.2 and s_Points[1].Narrow == nil and not s_Points[1].Tight and clearTo(s_Points[2]) then
 			table.remove(s_Points, 1)
 		else
 			break
@@ -542,7 +542,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 			end
 		end
 	end
-	if s_Points[1].Narrow ~= nil then s_Cap = math.min(s_Cap, REMOTE_DRIVE_NARROW_SPEED) end
+	if s_Points[1].Narrow ~= nil or s_Points[1].Tight then s_Cap = math.min(s_Cap, REMOTE_DRIVE_NARROW_SPEED) end
 	p_Bot._RemoteSpeedCap = s_Cap
 	p_Bot._RemoteSpeed = s_Speed
 	-- The point behind and room ahead: a forward U-turn at full lock (the vehicles turn well going forward,

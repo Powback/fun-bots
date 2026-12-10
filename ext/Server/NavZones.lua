@@ -22,6 +22,8 @@ NavZones = class('NavZones')
 ---@type NodeCollection
 -- metres of clearance under which a vehicle edge is one vehicle at a time (bake rm21+ edge element 8; one lane)
 local NARROW_EDGE = 2.0 -- rm21: 385 edges under 2.0 m incl. the RU bridge (1.7) and the US park exit (1.6); 3.5 m would be 39% of all
+-- under this the driver holds the line tighter and slower (the RU bridge west exit, 2.2 m, cut by the 4 m reach)
+local TIGHT_EDGE = 2.5
 local m_NodeCollection = require('NodeCollection')
 ---@type Logger
 local m_Logger = Logger('NavZones', Debug.Server.PATH)
@@ -423,11 +425,13 @@ local function _ParseMesh(p_Data)
 			-- keyed by the edge's two points, not its index: rm22 appends transport-only one-way copies of edges, and
 			-- a copy and its original are the same lane
 			local s_Narrow = (s_Clearance ~= nil and s_Clearance < NARROW_EDGE) and (math.min(s_A, s_B) .. ':' .. math.max(s_A, s_B)) or nil
+			-- tight (under TIGHT_EDGE): the driver holds the line and slows, without a one-at-a-time claim
+			local s_Tight = (s_Clearance ~= nil and s_Clearance < TIGHT_EDGE) or nil
 			table.insert(s_Mesh.Neighbours[s_A], { To = s_B, Cost = s_Cost, Corners = s_Corners, Jumps = s_Jumps, Penalty = 0.0,
-				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow })
+				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight })
 			table.insert(s_Mesh.Neighbours[s_B],
 				{ To = s_A, Cost = s_Cost, Corners = s_Reversed, Jumps = s_JumpsReversed, Penalty = 0.0,
-					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow })
+					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight })
 		end
 	end
 
@@ -2007,24 +2011,26 @@ function NavZones:Positions(p_Zone, p_Route)
 		local s_From = p_Route[l_Index - 1]
 		local s_To = p_Route[l_Index]
 		local s_Neighbours = p_Zone.Neighbours[s_From]
-		local s_Narrow = nil
+		local s_Narrow, s_Tight = nil, nil
 		for l_Edge = 1, #s_Neighbours do
 			if s_Neighbours[l_Edge].To == s_To then
 				local s_Corners = s_Neighbours[l_Edge].Corners
 				local s_Jumps = s_Neighbours[l_Edge].Jumps
 				s_Narrow = s_Neighbours[l_Edge].Narrow
+				s_Tight = s_Neighbours[l_Edge].Tight
 				for l_Corner = 1, #s_Corners do
 					s_Result[#s_Result + 1] = {
 						Position = s_Corners[l_Corner],
 						Flags = (s_Jumps ~= nil and s_Jumps[l_Corner]) and NavZoneFlags.Jump or 0,
 						Narrow = s_Narrow,
+						Tight = s_Tight,
 					}
 				end
 				break
 			end
 		end
 		local s_Point = p_Zone.Points[s_To]
-		s_Result[#s_Result + 1] = { Position = s_Point.Position, Flags = s_Point.Flags, Point = s_To, Narrow = s_Narrow }
+		s_Result[#s_Result + 1] = { Position = s_Point.Position, Flags = s_Point.Flags, Point = s_To, Narrow = s_Narrow, Tight = s_Tight }
 	end
 	return s_Result
 end
