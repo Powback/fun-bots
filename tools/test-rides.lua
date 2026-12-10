@@ -81,4 +81,18 @@ pts = executor:RouteVehicle(bot(0, 12), Vec3(380, 160, 0))
 assert(pts and #pts == 3 and pts[1].Position.x == 0 and pts[1].Position.z == 0 and pts[2].Position.x == -10)
 -- insufficient progress: from x=150 the drivable ground (entered at 140, ending at 200) gets only 50 m closer
 pts, why = executor:RouteVehicle(bot(150, 0), Vec3(380, 160, 0)); assert(pts == nil and why:find('only 50 m closer'), why)
-print('PASS: transport names, vehicle route attachment/part/progress/entry/corners')
+-- the first point must be reachable in a straight line: the point 10 m ahead of the nose is behind a wall (a
+-- security booth, attempt 58), the one 10 m to the side is clear and is taken
+RayCastFlags = RayCastFlags or { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 4 }
+RaycastManager = { CollisionRaycast = function(_, a, b) if b.x == 0 and b.z == 0 then return { { position = b } } end return {} end }
+MESH.Points[5] = { X = 20, Y = 160, Z = -10 }
+MESH.Part[5] = 1
+pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))
+assert(pts and pts[1].Position.x == 20 and pts[1].Position.z == -10, 'blocked point ahead skipped for the clear one: ' .. tostring(pts and pts[1].Position.x))
+-- every candidate blocked: the closest point, as before
+RaycastManager = { CollisionRaycast = function(_, a, b) return { { position = b } } end }
+pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))
+assert(pts and pts[1].Position.x == 20, 'all blocked: the closest point, as before')
+RaycastManager = nil
+MESH.Points[5], MESH.Part[5] = nil, nil
+print('PASS: transport names, vehicle route attachment/part/progress/entry/corners, first point on a clear line')

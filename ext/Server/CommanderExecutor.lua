@@ -294,6 +294,8 @@ function CommanderExecutor:RouteBot(p_Bot, p_End)
 end
 
 local VEHICLE_ATTACH = 25.0   -- metres: the drivable ground must begin this close to the vehicle
+local VEHICLE_HULL = 3.5     -- metres from the vehicle's origin the clear-line check starts (outside its own hull)
+local ATTACH_RAYS = 6        -- clear-line checks per route at most
 local VEHICLE_PROGRESS = 70.0 -- metres closer to the objective a ride must get, or it is not worth mounting
 
 ---A route for the vehicle p_Bot drives, over the vehicle mesh (the bake's drivable ground), to the drivable point
@@ -312,17 +314,45 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 	-- Start at a mesh point AHEAD of the nose when there is one within reach: a parked vehicle given the
 	-- closest point behind it backed along its route or oscillated between reverse and forward (measured
 	-- at both XP1_001 mains). The closest point is the fallback.
+	-- The straight line from the vehicle to that point must be clear: the point is not on a baked edge from where
+	-- the vehicle stands, and attempt 58's US transport was sent through a security booth to the nearest point ahead.
+	-- A ray 1.2 m up from VEHICLE_HULL out (past the vehicle's own hull) to the point; nearest first, at most
+	-- ATTACH_RAYS of them; ahead of the nose preferred, then any direction, then the closest point as before.
 	local s_From = nil
 	local s_Forward = s_Vehicle.transform.forward
 	local s_Candidates = m_NavZones:PointsAround(s_Mesh, s_Here, VEHICLE_ATTACH) or {}
-	local s_BestAhead = nil
+	local s_Ahead, s_Any = {}, {}
 	for _, l_Index in ipairs(s_Candidates) do
 		local l_Point = s_Mesh.Points[l_Index]
 		local s_Dx, s_Dz = l_Point.X - s_Here.x, l_Point.Z - s_Here.z
 		local s_D = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
-		if s_D > 3.0 and s_D <= VEHICLE_ATTACH and math.abs(l_Point.Y - s_Here.y) <= 2.5 then
+		if s_D > VEHICLE_HULL + 0.5 and s_D <= VEHICLE_ATTACH and math.abs(l_Point.Y - s_Here.y) <= 2.5 then
 			local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_D
-			if s_Dot > 0.2 and (s_BestAhead == nil or s_D < s_BestAhead) then s_BestAhead, s_From = s_D, l_Index end
+			local s_Entry = { Index = l_Index, D = s_D }
+			if s_Dot > 0.2 then s_Ahead[#s_Ahead + 1] = s_Entry end
+			s_Any[#s_Any + 1] = s_Entry
+		end
+	end
+	local function clear(p_Entry)
+		local l_Point = s_Mesh.Points[p_Entry.Index]
+		local s_Dx, s_Dz = (l_Point.X - s_Here.x) / p_Entry.D, (l_Point.Z - s_Here.z) / p_Entry.D
+		local s_Ok, s_Hits = pcall(function()
+			return RaycastManager:CollisionRaycast(Vec3(s_Here.x + s_Dx * VEHICLE_HULL, s_Here.y + 1.2, s_Here.z + s_Dz * VEHICLE_HULL),
+				Vec3(l_Point.X, l_Point.Y + 1.2, l_Point.Z), 1, 0,
+				RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
+		end)
+		return s_Ok and (s_Hits == nil or #s_Hits == 0)
+	end
+	local s_Rays, s_Tested = 0, {}
+	for _, l_List in ipairs({ s_Ahead, s_Any }) do
+		table.sort(l_List, function(p_A, p_B) return p_A.D < p_B.D end)
+		for _, l_Entry in ipairs(l_List) do
+			if s_From ~= nil or s_Rays >= ATTACH_RAYS then break end
+			if not s_Tested[l_Entry.Index] then
+				s_Tested[l_Entry.Index] = true
+				s_Rays = s_Rays + 1
+				if clear(l_Entry) then s_From = l_Entry.Index end
+			end
 		end
 	end
 	if s_From == nil then s_From = m_NavZones:Closest(s_Mesh, s_Here, nil, VEHICLE_ATTACH) end
