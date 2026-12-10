@@ -274,6 +274,10 @@ Registry = {
 		-- and the first object top) on a 4 m grid over the level ('ground truth:' lines). The bake's heights are
 		-- checked against it (tools/navbake); it never changes a mesh.
 		NAV_GROUND_DUMP = false,
+		-- SquadLeaderAI's contact drill (cover, bounding, flank, fall back) for which teams: 0 = both, 1 or 2 = that
+		-- team only, -1 = none. Without the drill contacts are still tracked and reported (CONTACT REPORT) but the
+		-- bots fight on their own: the A/B control, head to head in one round (swap sides the next).
+		CONTACT_DRILL_TEAM = 0,
 		-- Seconds a bot tries to free a stuck ground-vehicle before they exit it and continue on foot.
 		VEHICLE_STUCK_EXIT_TIME = 30.0,
 		-- Trace delta, a bot uses when they are off a trace path to find his way back to the best path.

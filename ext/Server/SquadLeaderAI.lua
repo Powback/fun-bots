@@ -656,6 +656,9 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 
 	local s_Enemy = s_Contact.Enemy
 	local s_Care = p_State.Care
+	-- the A/B control: the contact is tracked and reported, the squad does no drill (fun-bots fights on its own)
+	local s_DrillTeam = Registry ~= nil and Registry.BOT ~= nil and Registry.BOT.CONTACT_DRILL_TEAM or 0
+	if s_DrillTeam == -1 or (s_DrillTeam > 0 and s_DrillTeam ~= p_State.Team) then return false end
 	-- fall back (the research's Fall back): the squad lost half its members or more and the enemies it sees still
 	-- outnumber it. Everyone moves (firing, even when pinned) to cover FALL_BACK further from the enemy; the contact
 	-- then ends and the squad regroups before its objective takes it forward again.
