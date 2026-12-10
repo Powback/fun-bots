@@ -98,4 +98,29 @@ MESH.Points[5], MESH.Part[5] = nil, nil
 -- the wreck costs work on a fresh SquadLeaderAI (attempt 60: m_Wrecks declared after WreckDanger was a nil global and
 -- every vehicle route raised; 12397 caught errors, no ride rolled)
 assert(SquadLeaderAI.WreckDanger(nil, MESH) == nil, 'no wrecks: no danger table')
-print('PASS: transport names, vehicle route attachment/part/progress/entry/corners, first point on a clear line, wreck costs')
+-- narrow passages: the first vehicle claims the narrow edge ahead, the second parks its route and waits, then drives
+-- on once the first is past (claim released) or its claim went stale
+do
+	local commands = {}
+	g_CommanderExecutor.CommandBot = function(_, b, tag, pts) commands[#commands + 1] = { b = b, tag = tag, n = #pts }; b._FollowWayPoints = pts; b._RemoteWalk = { CommandId = 'sl:' .. tag } end
+	local function route() return { { Position = Vec3(0, 0, 10) }, { Position = Vec3(0, 0, 20), Narrow = 7 }, { Position = Vec3(0, 0, 40), Narrow = 7 }, { Position = Vec3(0, 0, 60) } } end
+	local va, vb = { instanceId = 1 }, { instanceId = 2 }
+	local la = { m_Player = { id = 1 }, _FollowWayPoints = route() }
+	local lb = { m_Player = { id = 2 }, _FollowWayPoints = route() }
+	local ra, rb = { Commands = {} }, { Commands = {} }
+	local st = { Team = 2, Squad = 1 }
+	local ai = setmetatable({}, SquadLeaderAI)
+	assert(ai:_NarrowPassage(st, ra, la, va, Vec3(0, 0, 0), 100) == false, 'first vehicle claims and drives')
+	assert(ai:_NarrowPassage(st, rb, lb, vb, Vec3(0, 0, 5), 100.5) == true, 'second vehicle waits')
+	assert(rb.Held ~= nil and #rb.Held == 4 and commands[#commands].tag == 'wait', 'route parked')
+	-- the first drives past the narrow edge: its points ahead no longer carry it, the claim is released
+	la._FollowWayPoints = { { Position = Vec3(0, 0, 60) } }
+	ai:_NarrowPassage(st, ra, la, va, Vec3(0, 0, 50), 110)
+	assert(ai:_NarrowPassage(st, rb, lb, vb, Vec3(0, 0, 5), 110.5) == false, 'free: the second drives on')
+	assert(rb.Held == nil and commands[#commands].tag == 'ride' and commands[#commands].n == 4, 'parked route resumed')
+	-- a claim nobody refreshes lapses: vehicle 1 approaches again, vehicle 2 holds; 6 s later vehicle 1 may go
+	ai:_NarrowPassage(st, rb, lb, vb, Vec3(0, 0, 8), 119.9) -- vehicle 2 refreshes its claim
+	assert(ai:_NarrowPassage(st, ra, { m_Player = { id = 1 }, _FollowWayPoints = route() }, va, Vec3(0, 0, 0), 120) == true, 'held by 2 now')
+	assert(ai:_NarrowPassage(st, ra, { m_Player = { id = 1 }, _FollowWayPoints = route() }, va, Vec3(0, 0, 0), 126.6) == false, 'stale claim lapses')
+end
+print('PASS: transport names, vehicle route attachment/part/progress/entry/corners, first point on a clear line, wreck costs, narrow passages')

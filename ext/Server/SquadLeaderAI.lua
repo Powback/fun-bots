@@ -27,6 +27,14 @@ local m_Utilities = require('__shared/Utilities')
 -- transports a squad left as stuck (see WRECK_* below); declared here so every function above them sees the local
 local m_Wrecks = {} -- instanceId -> { Pos = Vec3, Entity = entity }
 local WRECK_COST = 500.0
+-- Narrow passages (vehicle edges the bake marks under 3.5 m clearance): one vehicle at a time. Attempt 77: two RU
+-- transports met on the one-lane bridge going opposite ways and blocked each other. A driver claims a narrow edge
+-- NARROW_CLAIM before it; a driver finding it claimed by another vehicle parks its route and waits, then goes on
+-- when the claim is free, or routes again after NARROW_WAIT. Claims lapse NARROW_STALE after their last refresh.
+local m_NarrowClaims = {} -- edge id -> { Vehicle = instanceId, At = time }
+local NARROW_CLAIM = 30.0
+local NARROW_WAIT = 60.0
+local NARROW_STALE = 5.0
 local WRECK_RADIUS = 8.0
 local WRECK_MOVED = 10.0
 local TICK = 0.5               -- seconds between squad updates
@@ -98,7 +106,7 @@ function SquadLeaderAI:__init()
 	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
 		if p_Pass == UpdatePass.UpdatePass_PostFrame then p_Self:OnEngineUpdate(p_DeltaTime) end
 	end)
-	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Squads = {}; m_Wrecks = {} end)
+	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Squads = {}; m_Wrecks = {}; m_NarrowClaims = {} end)
 	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
 	Events:Subscribe('RMCommander:VehicleSquadResult', self, self.OnVehicleSquadResult)
 	-- a human squad leader's marker (RealityMod's SL markers and TacRose): the squad's bots carry it out
@@ -1020,6 +1028,55 @@ local function _RideCommand(p_Ride, p_Bot, p_Tag, p_Points)
 	p_Ride.Commands[p_Bot.m_Player.id] = p_Bot._RemoteWalk
 end
 
+---Narrow passages for a riding squad: claims the narrow edge ahead, or parks the route while another vehicle holds
+---it. true = waiting (the caller skips its stuck check).
+function SquadLeaderAI:_NarrowPassage(p_State, p_Ride, p_Leader, p_Entity, p_VehiclePos, p_Now)
+	local s_Ok, s_Me = pcall(function() return p_Entity.instanceId end)
+	if not s_Ok or s_Me == nil then return false end
+	local s_Points = p_Ride.Held or p_Leader._FollowWayPoints or {}
+	local s_Ahead, s_Want = {}, nil
+	for l_Index = 1, math.min(#s_Points, 16) do
+		local s_Id = s_Points[l_Index].Narrow
+		if s_Id ~= nil then
+			s_Ahead[s_Id] = true
+			if s_Want == nil and _Flat(p_VehiclePos, s_Points[l_Index].Position) < NARROW_CLAIM then s_Want = s_Id end
+		end
+	end
+	-- release what is behind
+	for l_Id, l_Claim in pairs(m_NarrowClaims) do
+		if l_Claim.Vehicle == s_Me and not s_Ahead[l_Id] then m_NarrowClaims[l_Id] = nil end
+	end
+	if s_Want == nil then return false end
+	local s_Claim = m_NarrowClaims[s_Want]
+	if s_Claim == nil or s_Claim.Vehicle == s_Me or p_Now - s_Claim.At > NARROW_STALE then
+		m_NarrowClaims[s_Want] = { Vehicle = s_Me, At = p_Now }
+		if p_Ride.Held ~= nil then
+			-- the passage is free: on with the parked route
+			_RideCommand(p_Ride, p_Leader, 'ride', p_Ride.Held)
+			m_Logger:Write(string.format('squad %d/%d: narrow passage %d free after %d s, driving on', p_State.Team, p_State.Squad,
+				s_Want, math.floor(p_Now - (p_Ride.YieldSince or p_Now))))
+			p_Ride.Held, p_Ride.YieldSince = nil, nil
+			p_Ride.AnchorAt = p_Now
+		end
+		return false
+	end
+	-- another vehicle holds it: park the route and wait (not stuck), at most NARROW_WAIT
+	if p_Ride.Held == nil then
+		p_Ride.Held = p_Leader._FollowWayPoints or {}
+		p_Ride.YieldSince = p_Now
+		_RideCommand(p_Ride, p_Leader, 'wait', {})
+		m_Logger:Write(string.format('squad %d/%d: narrow passage %d held by another vehicle, waiting', p_State.Team, p_State.Squad, s_Want))
+	end
+	p_Ride.AnchorAt = p_Now
+	if p_Now - p_Ride.YieldSince > NARROW_WAIT then
+		m_Logger:Write(string.format('squad %d/%d: narrow passage %d still held after %d s, routing again', p_State.Team, p_State.Squad,
+			s_Want, math.floor(NARROW_WAIT)))
+		p_Ride.Held, p_Ride.YieldSince = nil, nil
+		p_Ride.Stage = 'reroute'
+	end
+	return true
+end
+
 function SquadLeaderAI:_ReleaseRide(p_State)
 	local s_Ride = p_State.Ride
 	if s_Ride == nil then return end
@@ -1341,6 +1398,9 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			end)
 			m_Logger:Write(string.format('squad %d/%d ride: %s', p_State.Team, p_State.Squad, s_Ok and s_Line or ('error ' .. tostring(s_Line))))
 		end
+		-- narrow passages ahead: claim, or yield to the vehicle that holds the claim
+		local s_Yield = self:_NarrowPassage(p_State, s_Ride, p_Leader, s_Entity, s_VehiclePos, p_Now)
+		if s_Yield then return true end
 		-- stuck: no progress for RIDE_STUCK once it rolled, or never rolling at all within 40 s
 		local s_Stuck = (s_Ride.Moved and p_Now - s_Ride.AnchorAt > RIDE_STUCK) or (not s_Ride.Moved and p_Now - s_Ride.RideSince > 60.0)
 		local s_Arrived = _Flat(s_VehiclePos, s_Ride.Reach) <= 8.0 or #(p_Leader._FollowWayPoints or {}) == 0

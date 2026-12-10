@@ -381,7 +381,7 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 		s_Points[1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = Vec3(s_First.X, s_First.Y, s_First.Z) }
 	end
 	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
-		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = l_Point.Position }
+		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = l_Point.Position, Narrow = l_Point.Narrow }
 	end
 	return s_Points, Vec3(s_Last.X, s_Last.Y, s_Last.Z),
 		string.format('%d m of driving ends %d m from the objective', math.floor(s_StartDistance - s_EndDistance), math.floor(s_EndDistance))

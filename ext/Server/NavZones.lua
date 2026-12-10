@@ -20,6 +20,8 @@ NavZones = class('NavZones')
 -- mesh (the same points, connections and junctions) with its own name and points.
 
 ---@type NodeCollection
+-- metres of clearance under which a vehicle edge is one vehicle at a time (bake rm21+ edge element 8)
+local NARROW_EDGE = 3.5
 local m_NodeCollection = require('NodeCollection')
 ---@type Logger
 local m_Logger = Logger('NavZones', Debug.Server.PATH)
@@ -415,11 +417,15 @@ local function _ParseMesh(p_Data)
 			local s_Cost = tonumber(l_Edge[3]) or s_Mesh.Points[s_A].Position:Distance(s_Mesh.Points[s_B].Position)
 			-- A jump down: one way only.
 			local s_OneWay = tonumber(l_Edge[7]) or 0
+			-- the minimum lateral clearance along the edge (bake rm21+): under NARROW_EDGE one vehicle at a time
+			-- (SquadLeaderAI's narrow-passage claims); the id is the edge's index in the file
+			local s_Clearance = tonumber(l_Edge[8])
+			local s_Narrow = (s_Clearance ~= nil and s_Clearance < NARROW_EDGE) and l_Index or nil
 			table.insert(s_Mesh.Neighbours[s_A], { To = s_B, Cost = s_Cost, Corners = s_Corners, Jumps = s_Jumps, Penalty = 0.0,
-				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask })
+				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow })
 			table.insert(s_Mesh.Neighbours[s_B],
 				{ To = s_A, Cost = s_Cost, Corners = s_Reversed, Jumps = s_JumpsReversed, Penalty = 0.0,
-					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask })
+					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow })
 		end
 	end
 
@@ -1999,21 +2005,24 @@ function NavZones:Positions(p_Zone, p_Route)
 		local s_From = p_Route[l_Index - 1]
 		local s_To = p_Route[l_Index]
 		local s_Neighbours = p_Zone.Neighbours[s_From]
+		local s_Narrow = nil
 		for l_Edge = 1, #s_Neighbours do
 			if s_Neighbours[l_Edge].To == s_To then
 				local s_Corners = s_Neighbours[l_Edge].Corners
 				local s_Jumps = s_Neighbours[l_Edge].Jumps
+				s_Narrow = s_Neighbours[l_Edge].Narrow
 				for l_Corner = 1, #s_Corners do
 					s_Result[#s_Result + 1] = {
 						Position = s_Corners[l_Corner],
 						Flags = (s_Jumps ~= nil and s_Jumps[l_Corner]) and NavZoneFlags.Jump or 0,
+						Narrow = s_Narrow,
 					}
 				end
 				break
 			end
 		end
 		local s_Point = p_Zone.Points[s_To]
-		s_Result[#s_Result + 1] = { Position = s_Point.Position, Flags = s_Point.Flags, Point = s_To }
+		s_Result[#s_Result + 1] = { Position = s_Point.Position, Flags = s_Point.Flags, Point = s_To, Narrow = s_Narrow }
 	end
 	return s_Result
 end
