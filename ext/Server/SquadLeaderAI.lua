@@ -26,6 +26,9 @@ local m_Utilities = require('__shared/Utilities')
 
 -- transports a squad left as stuck (see WRECK_* below); declared here so every function above them sees the local
 local m_Wrecks = {} -- instanceId -> { Pos = Vec3, Entity = entity }
+local WRECK_COST = 500.0
+local WRECK_RADIUS = 8.0
+local WRECK_MOVED = 10.0
 local TICK = 0.5               -- seconds between squad updates
 local ARRIVE = 8.0             -- metres: the leader is at the objective
 local SPREAD_ATTACK = 9.0      -- metres: members around an attacked flag
@@ -900,9 +903,6 @@ local m_VehicleAvoid = {}
 -- avoid time ran out. A wreck is not mounted while it stands within WRECK_MOVED of where it was left, and vehicle
 -- routes pay WRECK_COST per mesh point within WRECK_RADIUS of it (NavZones:Route's danger), so they go round.
 -- (m_Wrecks is declared at the top of the file: WreckDanger and Level:Destroy use it before this point)
-local WRECK_MOVED = 10.0
-local WRECK_RADIUS = 8.0
-local WRECK_COST = 500.0
 local VEHICLE_AVOID = 420.0
 
 ---A transport the squad can take: the closest land vehicle within RIDE_VEHICLE_RANGE of the leader with a free
