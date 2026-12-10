@@ -407,6 +407,7 @@ local REMOTE_DRIVE_REACHED = 4.0
 -- Points looked ahead for one that is reached already.
 local REMOTE_DRIVE_LOOKAHEAD = 4
 local REMOTE_DRIVE_SKIP = 10.0        -- metres: a first point this near and off the nose is skipped for the next one
+local REMOTE_DRIVE_HULL = 3.5        -- metres from the vehicle's origin a clear-line check starts (outside its hull)
 local REMOTE_DRIVE_STALL_SPEED = 0.8 -- m/s: slower than this with the throttle on counts as standing
 local REMOTE_DRIVE_STALL_TIME = 3.0  -- seconds standing before the vehicle backs up
 local REMOTE_DRIVE_REVERSE_MAX = 4.0 -- seconds of backing up at most per attempt
@@ -442,10 +443,25 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	end
 	-- A near first point far off the nose with the next one ahead: skip it (a parked vehicle's first route
 	-- point sat 5 m away at 74 degrees; the wheels never got round to it, measured at the RU main).
+	-- Only when the straight line to the next one is clear: the first point is often a corner the bake placed to go
+	-- round something, and skipping it cut straight into hesco barriers on the RU bridge and a house pillar
+	-- (attempt 59). One ray 1 m up from past the hull to the next point; no ray possible = skip as before.
+	local function clearTo(p_Point)
+		local s_Dx, s_Dz = p_Point.Position.x - s_Here.x, p_Point.Position.z - s_Here.z
+		local s_Len = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
+		if s_Len <= REMOTE_DRIVE_HULL then return true end
+		local s_Ok, s_Hits = pcall(function()
+			return RaycastManager:CollisionRaycast(
+				Vec3(s_Here.x + s_Dx / s_Len * REMOTE_DRIVE_HULL, s_Here.y + 1.0, s_Here.z + s_Dz / s_Len * REMOTE_DRIVE_HULL),
+				Vec3(p_Point.Position.x, p_Point.Position.y + 1.0, p_Point.Position.z), 1, 0,
+				RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
+		end)
+		return not s_Ok or s_Hits == nil or #s_Hits == 0
+	end
 	while #s_Points >= 2 do
 		local s_Dot1, s_Len1 = dotTo(s_Points[1])
 		local s_Dot2 = dotTo(s_Points[2])
-		if s_Len1 < REMOTE_DRIVE_SKIP and s_Dot1 < 0.3 and s_Dot2 > s_Dot1 + 0.2 then
+		if s_Len1 < REMOTE_DRIVE_SKIP and s_Dot1 < 0.3 and s_Dot2 > s_Dot1 + 0.2 and clearTo(s_Points[2]) then
 			table.remove(s_Points, 1)
 		else
 			break

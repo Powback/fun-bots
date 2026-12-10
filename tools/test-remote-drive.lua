@@ -47,6 +47,14 @@ assert(b.m_ActiveMoveMode == BotMoveModes.Paths, 'a remote-driven bot leaves Sta
 b = bot({ pt(4.8, 1.4), pt(5, 40), pt(5, 80) }) -- 5 m away, dot 0.28; next: dot ~1
 vm:_UpdateRemoteDrive(b)
 assert(b._TargetPoint.Position.z == 40, 'skipped the off-nose near point: ' .. tostring(b._TargetPoint.Position.z))
+-- ...but not when the straight line to the next point is blocked: that first point is a corner round an obstacle
+RayCastFlags = RayCastFlags or { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 4 }
+local savedRaycast = RaycastManager
+RaycastManager = { CollisionRaycast = function(_, a, c) return { { position = c } } end }
+b = bot({ pt(4.8, 1.4), pt(5, 40), pt(5, 80) })
+vm:_UpdateRemoteDrive(b)
+assert(b._TargetPoint.Position.z == 1.4, 'the corner is kept when the line past it is blocked: ' .. tostring(b._TargetPoint.Position.z))
+RaycastManager = savedRaycast
 -- but not when the next point is no better (a hairpin route): the first point stays
 b = bot({ pt(4.8, 1.4), pt(9.6, 2.8) })
 vm:_UpdateRemoteDrive(b)
