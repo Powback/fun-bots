@@ -49,6 +49,7 @@ local FROZEN_MOVE = 1.5
 local CONTACT_MEMORY = 12.0    -- seconds a contact lives on after the last sighting
 local CONTACT_RANGE = 90.0     -- metres: an enemy seen farther away is reported, not fought as a squad
 local COVER_SEARCH = 16.0      -- metres around a bot searched for a cover point
+local COVER_SUPPRESSED = 0.4   -- suppression (Suppression.lua) from which an engaging soldier goes to cover after all
 local COVER_RECHECK = 10.0     -- seconds before a base-of-fire bot looks for better cover again
 local FLANK_OFFSET = 18.0      -- metres beside the enemy the manoeuvre element goes to first
 local FLANK_RANGE = 50.0       -- metres from the enemy: farther, the manoeuvre element first bounds cover to cover
@@ -580,6 +581,7 @@ function SquadLeaderAI:_ContactReport(p_State, p_Contact, p_EndAlive, p_Now, p_O
 	-- how close the flank lead got to its flank point (attempt 41: 27 of 32 flanks never left the 'flank' stage)
 	local s_Flank = p_Contact.Flank or {}
 	local s_Bounds = (s_R.Bounds or 0) > 0 and string.format(', bounds %d', s_R.Bounds) or ''
+	if (s_R.Fighting or 0) > 0 then s_Bounds = s_Bounds .. string.format(', fought from position %d', s_R.Fighting) end
 	if s_R.CoverPick ~= nil then s_Bounds = s_Bounds .. string.format(', cover pick %.0f m at %.1f s', s_R.CoverPick, s_R.CoverPickAt or 0) end
 	local s_FlankLeft = s_Flank.Best and string.format(', flank point closest %.0f m (replans %d)', s_Flank.Best, s_Flank.Replans or 0) or ''
 	m_Logger:Write(string.format('CONTACT REPORT team %d squad %d: outcome %s, %d s, members %d -> %d (lost %d), enemies seen %d, dead now %d, first in cover %s, bursts %d, flank %s%s',
@@ -726,7 +728,14 @@ function SquadLeaderAI:_Contact(p_State, p_Leader, p_Alive, p_Now)
 	for _, l_Bot in ipairs(s_Fire) do
 		local s_Id = l_Bot.m_Player.id
 		local s_Cover = s_Contact.Cover[s_Id]
-		if s_Cover == nil or p_Now - s_Cover.At > COVER_RECHECK then
+		-- a base-of-fire member that is engaging and not suppressed keeps fighting where it stands: the drill A/B
+		-- (attempts 65-70) had US squads seeing fewer enemies (median 3 vs 5) and killing fewer with the drill,
+		-- because the cover move cost a winning line of fire. Not shooting, or under fire: to cover as before.
+		local s_Winning = l_Bot._ShootPlayer ~= nil and (l_Bot.m_Suppression or 0) < COVER_SUPPRESSED
+		if s_Winning and s_Cover == nil then
+			s_Contact.Cover[s_Id] = { At = p_Now, Point = nil, Fighting = true }
+			if s_Contact.Report ~= nil then s_Contact.Report.Fighting = (s_Contact.Report.Fighting or 0) + 1 end
+		elseif not s_Winning and (s_Cover == nil or p_Now - s_Cover.At > COVER_RECHECK or s_Cover.Fighting) then
 			local s_Point, s_Low
 			s_Point, s_Budget, s_Low = _CoverFor(l_Bot, s_Enemy, s_Budget, p_Now)
 			s_Contact.Cover[s_Id] = { At = p_Now, Point = s_Point }

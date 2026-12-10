@@ -123,4 +123,15 @@ assert(state.Contact.FallBack.Done, 'everyone back')
 ai:_Contact(state, leader, alive, 104)
 for _, l in ipairs(logged) do if l:find('CONTACT REPORT') then report = l end end
 assert(state.Contact == nil and report:find('outcome fellback'), tostring(report))
-print('PASS: straggler rejoins without a role, the pair bounds cover to cover out of flank range, then flanks; report counts bounds; a beaten squad falls back to cover and ends the contact')
+-- an engaging, unsuppressed base-of-fire member keeps fighting where it stands; once suppressed it goes to cover
+state.Contact, state.ContactCooldown = nil, nil
+enemy.soldier = { worldTransform = { trans = V(80, 0, 0) } }
+for _, b in ipairs(bots) do move(b, 10); b._ShootPlayer = enemy; b.m_Suppression = 0 end
+local before = #walked
+ai:_Contact(state, leader, bots, 200)
+for i = before + 1, #walked do assert(not (walked[i].bot == leader and walked[i].tag == 'cover'), 'engaging leader keeps its position') end
+assert(state.Contact.Cover[leader.m_Player.id].Fighting, 'marked as fighting from position')
+leader.m_Suppression = 0.6
+ai:_Contact(state, leader, bots, 201)
+assert(last(leader).tag == 'cover', 'suppressed: to cover, got ' .. tostring(last(leader).tag))
+print('PASS: straggler rejoins without a role, the pair bounds cover to cover out of flank range, then flanks; report counts bounds; a beaten squad falls back to cover and ends the contact; a winning soldier fights from position until suppressed')
