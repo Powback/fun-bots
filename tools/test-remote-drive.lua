@@ -112,6 +112,12 @@ local n1 = bot({ pt(0, 3), pt(0, 30) }); n1._FollowWayPoints[1].Narrow = '1:2'
 vm:_UpdateRemoteDrive(n1); assert(n1._TargetPoint.Position.z == 3, 'narrow point at 3 m kept')
 local n2 = bot({ pt(0, 3), pt(0, 30) })
 vm:_UpdateRemoteDrive(n2); assert(n2._TargetPoint.Position.z == 30, 'normal point at 3 m passed')
+-- 5c. a 90 degree corner 10 m ahead at 12 m/s: capped to 6 m/s (brakes); a straight road keeps the 14 m/s top speed
+velocity = { x = 0, y = 0, z = 12.0 }
+local c1 = bot({ pt(0, 10), pt(10, 10) }); vm:_UpdateRemoteDrive(c1)
+assert(c1._RemoteSpeedCap == 6.0, 'corner cap ' .. tostring(c1._RemoteSpeedCap))
+local c2 = bot({ pt(0, 10), pt(0, 40) }); vm:_UpdateRemoteDrive(c2)
+assert(c2._RemoteSpeedCap == 14.0, 'straight: top speed ' .. tostring(c2._RemoteSpeedCap))
 -- 6. circling a point 6 m to the side at 3 m/s (no skip: the next point is no better): passed after 6 s
 noseHits = {}
 local f = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 3.0 }
@@ -122,4 +128,4 @@ NOW = 507.0; vm:_UpdateRemoteDrive(f); assert(f._TargetPoint.Position.x == 12, '
 local g = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 0.2 }
 NOW = 600.0; vm:_UpdateRemoteDrive(g); NOW = 608.0; vm:_UpdateRemoteDrive(g)
 assert(g._TargetPoint.Position.x == 6, 'slow near a point is not circling')
-print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind, drops a circled point')
+print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind, drops a circled point, brakes for corners')

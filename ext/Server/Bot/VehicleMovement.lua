@@ -404,6 +404,9 @@ end
 
 -- A point of a remote drive closer than this (horizontally) is reached.
 local REMOTE_DRIVE_REACHED = 4.0
+local REMOTE_DRIVE_MAX_SPEED = 14.0   -- m/s top speed of a remote drive (downhill runs reached 20 into the canal)
+local REMOTE_DRIVE_NARROW_SPEED = 6.0 -- m/s on a narrow edge
+local REMOTE_DRIVE_DECEL = 4.0       -- m/s^2 assumed braking, for when to start braking before a corner
 local REMOTE_DRIVE_REACHED_NARROW = 1.5 -- on a narrow edge: reached only this close (and never skipped)
 -- Points looked ahead for one that is reached already.
 local REMOTE_DRIVE_LOOKAHEAD = 4
@@ -520,6 +523,28 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	else
 		p_Bot._RemoteOrbitPoint = nil
 	end
+	-- Speed for the corner ahead (the drivability sweep, 2026-12-10: most transport failures were >= 90 degree
+	-- corners taken at sprint, 10-17 m/s, then an overshoot the recovery could not undo; and 15-20 m/s down
+	-- slopes into the canal). The turn at the next point sets a cap; the driver brakes once within braking distance.
+	local s_Cap = REMOTE_DRIVE_MAX_SPEED
+	if s_Points[2] ~= nil and s_Length > 0.5 then
+		local s_P1, s_P2 = s_Points[1].Position, s_Points[2].Position
+		local s_Ax, s_Az = s_P1.x - s_Here.x, s_P1.z - s_Here.z
+		local s_Bx, s_Bz = s_P2.x - s_P1.x, s_P2.z - s_P1.z
+		local s_La, s_Lb = math.sqrt(s_Ax * s_Ax + s_Az * s_Az), math.sqrt(s_Bx * s_Bx + s_Bz * s_Bz)
+		if s_La > 0.1 and s_Lb > 0.1 then
+			local s_Cos = math.max(-1.0, math.min(1.0, (s_Ax * s_Bx + s_Az * s_Bz) / (s_La * s_Lb)))
+			local s_Turn = math.deg(math.acos(s_Cos))
+			local s_Corner = (s_Turn > 100 and 4.0) or (s_Turn > 60 and 6.0) or (s_Turn > 30 and 9.0) or nil
+			if s_Corner ~= nil and s_Speed > s_Corner
+				and s_Length < (s_Speed * s_Speed - s_Corner * s_Corner) / (2.0 * REMOTE_DRIVE_DECEL) + 4.0 then
+				s_Cap = math.min(s_Cap, s_Corner)
+			end
+		end
+	end
+	if s_Points[1].Narrow ~= nil then s_Cap = math.min(s_Cap, REMOTE_DRIVE_NARROW_SPEED) end
+	p_Bot._RemoteSpeedCap = s_Cap
+	p_Bot._RemoteSpeed = s_Speed
 	-- The point behind and room ahead: a forward U-turn at full lock (the vehicles turn well going forward,
 	-- 6 m/s measured; backing along a route they do at 1-2 m/s and keep the point behind). Only a blocked nose
 	-- (a body within 6 m straight ahead, checked twice a second) or standing still makes the vehicle back up.
@@ -745,7 +770,13 @@ function VehicleMovement:UpdateSpeedOfMovementVehicle(p_DeltaTime, p_Bot, p_Atta
 			end
 		elseif p_Bot.m_ActiveSpeedValue ~= BotMoveSpeeds.NoMovement then
 			p_Bot._BrakeTimer = 0.7
-			p_Bot:_SetInput(EntryInputActionEnum.EIAThrottle, s_SpeedVal)
+			if p_Bot._RemoteWalk ~= nil and p_Bot._RemoteSpeedCap ~= nil and (p_Bot._RemoteSpeed or 0) > p_Bot._RemoteSpeedCap then
+				-- a remote drive over its corner / narrow / top speed cap: off the throttle and on the brake
+				p_Bot:_SetInput(EntryInputActionEnum.EIAThrottle, 0.0)
+				p_Bot:_SetInput(EntryInputActionEnum.EIABrake, 1.0)
+			else
+				p_Bot:_SetInput(EntryInputActionEnum.EIAThrottle, s_SpeedVal)
+			end
 		else
 			if p_Bot._BrakeTimer > 0.0 then
 				p_Bot:_SetInput(EntryInputActionEnum.EIABrake, 1)
