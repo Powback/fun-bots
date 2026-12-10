@@ -107,4 +107,14 @@ NOW = 200.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpe
 noseHits = {}
 local e = bot({ pt(0, -20), pt(0, -60) }); velocity = { x = 0, y = 0, z = 0.5 }
 NOW = 400.0; vm:_UpdateRemoteDrive(e); assert(e.m_ActiveSpeedValue == BotMoveSpeeds.Normal and e._RemoteReverseUntil == nil, 'forward U-turn with room ahead')
-print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind')
+-- 6. circling a point 6 m to the side at 3 m/s (no skip: the next point is no better): passed after 6 s
+noseHits = {}
+local f = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 3.0 }
+NOW = 500.0; vm:_UpdateRemoteDrive(f); assert(f._TargetPoint.Position.x == 6, 'still the near point')
+NOW = 504.0; vm:_UpdateRemoteDrive(f); assert(f._TargetPoint.Position.x == 6, 'not yet at 4 s')
+NOW = 507.0; vm:_UpdateRemoteDrive(f); assert(f._TargetPoint.Position.x == 12, 'circled for 7 s: passed, on to the next: ' .. tostring(f._TargetPoint.Position.x))
+-- standing near a point is not circling
+local g = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 0.2 }
+NOW = 600.0; vm:_UpdateRemoteDrive(g); NOW = 608.0; vm:_UpdateRemoteDrive(g)
+assert(g._TargetPoint.Position.x == 6, 'slow near a point is not circling')
+print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind, drops a circled point')

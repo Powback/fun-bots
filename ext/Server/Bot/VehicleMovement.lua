@@ -407,6 +407,8 @@ local REMOTE_DRIVE_REACHED = 4.0
 -- Points looked ahead for one that is reached already.
 local REMOTE_DRIVE_LOOKAHEAD = 4
 local REMOTE_DRIVE_SKIP = 10.0        -- metres: a first point this near and off the nose is skipped for the next one
+local REMOTE_DRIVE_ORBIT = 8.0        -- metres: moving this near a point without reaching it...
+local REMOTE_DRIVE_ORBIT_TIME = 6.0   -- ...for this long is circling it
 local REMOTE_DRIVE_HULL = 3.5        -- metres from the vehicle's origin a clear-line check starts (outside its hull)
 local REMOTE_DRIVE_STALL_SPEED = 0.8 -- m/s: slower than this with the throttle on counts as standing
 local REMOTE_DRIVE_STALL_TIME = 3.0  -- seconds standing before the vehicle backs up
@@ -491,6 +493,29 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	local s_Dot, s_Length = dotTo(s_Points[1])
 	local s_Velocity = PhysicsEntity(s_Vehicle).velocity
 	local s_Speed = math.sqrt(s_Velocity.x * s_Velocity.x + s_Velocity.z * s_Velocity.z)
+	-- Circling a point: near it and moving, but never within the reach radius (attempt 62: a transport orbited a
+	-- point 6 m to its side at 3-4 m/s, its turning circle too wide). After REMOTE_DRIVE_ORBIT_TIME it counts as
+	-- passed, when the line on to the next point is clear (or it was the last point).
+	if s_Length < REMOTE_DRIVE_ORBIT and s_Speed > 1.0 then
+		if p_Bot._RemoteOrbitPoint ~= s_Points[1] then p_Bot._RemoteOrbitPoint, p_Bot._RemoteOrbitSince = s_Points[1], s_Now end
+		if s_Now - p_Bot._RemoteOrbitSince > REMOTE_DRIVE_ORBIT_TIME and (#s_Points == 1 or clearTo(s_Points[2])) then
+			table.remove(s_Points, 1)
+			p_Bot._RemoteOrbitPoint = nil
+			if #s_Points == 0 then
+				p_Bot._TargetPoint = nil
+				p_Bot._NextTargetPoint = nil
+				p_Bot.m_ActiveSpeedValue = BotMoveSpeeds.NoMovement
+				p_Bot._RemoteStallSince = nil
+				return
+			end
+			p_Bot._TargetPoint = s_Points[1]
+			p_Bot._NextTargetPoint = s_Points[2]
+			p_Bot.m_ActiveSpeedValue = s_Points[1].SpeedMode
+			s_Dot, s_Length = dotTo(s_Points[1])
+		end
+	else
+		p_Bot._RemoteOrbitPoint = nil
+	end
 	-- The point behind and room ahead: a forward U-turn at full lock (the vehicles turn well going forward,
 	-- 6 m/s measured; backing along a route they do at 1-2 m/s and keep the point behind). Only a blocked nose
 	-- (a body within 6 m straight ahead, checked twice a second) or standing still makes the vehicle back up.

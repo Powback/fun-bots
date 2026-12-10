@@ -72,6 +72,7 @@ local CONTACT_NEAR_OBJECTIVE = 70.0 -- metres: this close to the objective the f
 local RIDE_MIN_DISTANCE = 280.0 -- metres: farther objectives are worth a vehicle
 local RIDE_VEHICLE_RANGE = 160.0 -- metres: a transport this close to the leader is taken
 local MOUNT_TIMEOUT = 45.0     -- seconds to get everybody aboard before leaving the stragglers
+local TRANSPORT_REROUTES = 2  -- a stuck transport routes again from where it stands this often before the squad gets out
 local RIDE_STUCK = 35.0        -- seconds without progress: get out and walk (a hard first turn crawls)
 local RIDE_RETRY = 120.0       -- seconds before a squad looks for a vehicle again after giving one up
 
@@ -1196,13 +1197,18 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			return true
 		end
 		local s_Points, s_Reach, s_Note = g_CommanderExecutor:RouteVehicle(p_Leader, p_Target)
+		if s_Points == nil and not s_Ride.Armour then
+			m_Logger:Write(string.format('squad %d/%d: no vehicle route from here (%s), getting out', p_State.Team, p_State.Squad, tostring(s_Note or s_Reach)))
+			s_Ride.Stage = 'dismount'
+			return true
+		end
 		if s_Points == nil then
 			m_Logger:Write(string.format('squad %d/%d: no vehicle route (%s), overwatching here', p_State.Team, p_State.Squad, tostring(s_Note or s_Reach)))
 			s_Ride.Stage = 'overwatch'
 			s_Ride.OverwatchSince = p_Now
 			return true
 		end
-		s_Points, s_Reach = _Standoff(s_Points, p_Target)
+		if s_Ride.Armour then s_Points, s_Reach = _Standoff(s_Points, p_Target) end
 		s_Ride.Reach = s_Reach
 		_RideCommand(s_Ride, p_Leader, 'ride', s_Points)
 		p_Leader._VehicleWaitTimer = 0.0
@@ -1213,7 +1219,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		s_Ride.RideSince = p_Now
 		s_Ride.Start = s_VehiclePos:Clone()
 		s_Ride.Moved = false
-		m_Logger:Write(string.format('squad %d/%d: armour rolling again, %d way-points', p_State.Team, p_State.Squad, #s_Points))
+		m_Logger:Write(string.format('squad %d/%d: %s rolling again, %d way-points', p_State.Team, p_State.Squad, s_Ride.Armour and 'armour' or 'transport', #s_Points))
 		return true
 	end
 	-- overwatch: the vehicle stands at its stand-off and the crew fights from the seats (fun-bots' per-seat
@@ -1340,6 +1346,15 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 				s_Ride.OverwatchSince = p_Now
 				_RideCommand(s_Ride, p_Leader, 'wait', {})
 			end
+			return true
+		end
+		-- a transport stuck far from the objective first routes again from where it stands (off its route after
+		-- backing up, attempt 62: the next point 30 m away behind a wall), at most TRANSPORT_REROUTES times
+		if s_Stuck and not s_Arrived and (s_Ride.Reroutes or 0) < TRANSPORT_REROUTES and _Driver(p_Leader, s_Entity) then
+			s_Ride.Reroutes = (s_Ride.Reroutes or 0) + 1
+			m_Logger:Write(string.format('squad %d/%d: transport stuck %d m from the objective at (%.0f,%.0f,%.0f), re-routing (%d)', p_State.Team, p_State.Squad,
+				math.floor(_Flat(s_VehiclePos, p_Target)), s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z, s_Ride.Reroutes))
+			s_Ride.Stage = 'reroute'
 			return true
 		end
 		if s_Stuck or s_Arrived then
