@@ -91,7 +91,7 @@ function SquadLeaderAI:__init()
 	Events:Subscribe('UpdateManager:Update', self, function(p_Self, p_DeltaTime, p_Pass)
 		if p_Pass == UpdatePass.UpdatePass_PostFrame then p_Self:OnEngineUpdate(p_DeltaTime) end
 	end)
-	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Squads = {} end)
+	Events:Subscribe('Level:Destroy', self, function(p_Self) p_Self.m_Squads = {}; m_Wrecks = {} end)
 	Events:Subscribe('RMCommander:LogisticsResult', self, self.OnLogisticsResult)
 	Events:Subscribe('RMCommander:VehicleSquadResult', self, self.OnVehicleSquadResult)
 	-- a human squad leader's marker (RealityMod's SL markers and TacRose): the squad's bots carry it out
@@ -180,6 +180,26 @@ function SquadLeaderAI:OnSLOrder(p_Team, p_Squad, p_MarkerType, p_X, p_Z, p_Play
 	s_State.SLOrder = { Kind = s_Kind, Pos = Vec3(s_X, _Ground(s_X, s_Z, s_Near), s_Z), Seq = s_State.SLSeq }
 	m_Logger:Write(string.format('squad %d/%d: SL order %s at (%.0f, %.0f)', s_Team, s_Squad, s_Kind, s_X, s_Z))
 	Events:Dispatch('RMCommander:SquadReport', s_Team, s_Squad, 'sl-order', s_Kind .. ', moving', s_X, s_State.SLOrder.Pos.y, s_Z)
+end
+
+---Route costs around transports left stuck (wrecks): mesh point index -> extra metres. Wrecks that are gone or
+---were moved are forgotten here.
+---@param p_Mesh table the vehicle mesh
+---@return table<integer, number>|nil
+function SquadLeaderAI:WreckDanger(p_Mesh)
+	local s_Danger, s_Any = {}, false
+	for l_Id, l_Wreck in pairs(m_Wrecks) do
+		local s_Ok, s_Pos = pcall(function() return ControllableEntity(l_Wreck.Entity).transform.trans end)
+		if not s_Ok or s_Pos == nil or s_Pos:Distance(l_Wreck.Pos) > WRECK_MOVED then
+			m_Wrecks[l_Id] = nil
+		else
+			for _, l_Index in ipairs(require('NavZones'):PointsAround(p_Mesh, l_Wreck.Pos, WRECK_RADIUS) or {}) do
+				s_Danger[l_Index] = (s_Danger[l_Index] or 0) + WRECK_COST
+				s_Any = true
+			end
+		end
+	end
+	return s_Any and s_Danger or nil
 end
 
 ---The commander's objective for a squad: { kind = attack|defend|move|hold|fob|regroup, x, y, z, ref, orderId }
@@ -873,6 +893,14 @@ local m_VehicleClaims = {}
 ---Vehicles a squad gave up on (mount timeout, could not drive it): instanceId -> until. A Humvee left where
 ---the walk mesh does not reach drew the same squad back every 2 minutes for a 45 s wait (measured).
 local m_VehicleAvoid = {}
+-- Wrecks: transports a squad left as stuck. Attempt 59: five RU rides piled up at (-59,150,-270), each blocked by
+-- the vehicles the earlier squads had abandoned there, and squads mounted those abandoned vehicles again once the
+-- avoid time ran out. A wreck is not mounted while it stands within WRECK_MOVED of where it was left, and vehicle
+-- routes pay WRECK_COST per mesh point within WRECK_RADIUS of it (NavZones:Route's danger), so they go round.
+local m_Wrecks = {} -- instanceId -> { Pos = Vec3, Entity = entity }
+local WRECK_MOVED = 10.0
+local WRECK_RADIUS = 8.0
+local WRECK_COST = 500.0
 local VEHICLE_AVOID = 420.0
 
 ---A transport the squad can take: the closest land vehicle within RIDE_VEHICLE_RANGE of the leader with a free
@@ -890,6 +918,14 @@ local function _TransportNear(p_Team, p_Position, p_Key, p_Now)
 			local s_Claim = m_VehicleClaims[s_Controllable.instanceId]
 			local s_Free = s_Claim == nil or s_Claim.Key == p_Key or s_Claim.Until < p_Now
 			local s_Avoided = (m_VehicleAvoid[s_Controllable.instanceId] or 0) > p_Now
+			local s_Wreck = m_Wrecks[s_Controllable.instanceId]
+			if s_Wreck ~= nil then
+				if s_Controllable.transform.trans:Distance(s_Wreck.Pos) > WRECK_MOVED then
+					m_Wrecks[s_Controllable.instanceId] = nil -- somebody moved it: a vehicle again
+				else
+					s_Avoided = true
+				end
+			end
 			if s_Free and not s_Avoided and s_Controllable:GetPlayerInEntry(0) == nil and _KnownOrGeneric(s_Controllable) ~= nil
 				and not _EnemyNear(p_Team, s_Controllable.transform.trans, 80.0) then
 				s_Best, s_BestDistance = s_Controllable, s_Distance
@@ -1307,6 +1343,9 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		if s_Stuck or s_Arrived then
 			m_Logger:Write(string.format('squad %d/%d: %s, dismounting %d m from the objective at (%.0f,%.0f,%.0f)', p_State.Team, p_State.Squad,
 				s_Stuck and 'vehicle stuck' or 'arrived', math.floor(_Flat(s_VehiclePos, p_Target)), s_VehiclePos.x, s_VehiclePos.y, s_VehiclePos.z))
+			if s_Stuck then
+				pcall(function() m_Wrecks[s_Entity.instanceId] = { Pos = s_VehiclePos:Clone(), Entity = s_Entity } end)
+			end
 			s_Ride.Stage = 'dismount'
 		end
 		return true

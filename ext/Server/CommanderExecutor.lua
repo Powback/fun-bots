@@ -372,7 +372,9 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
 			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
 	end
-	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, nil, s_Class)
+	-- round transports other squads left stuck (SquadLeaderAI's wrecks)
+	local s_Danger = g_SquadLeaderAI ~= nil and g_SquadLeaderAI.WreckDanger ~= nil and g_SquadLeaderAI:WreckDanger(s_Mesh) or nil
+	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class)
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
 	if (s_First.X - s_Here.x) ^ 2 + (s_First.Z - s_Here.z) ^ 2 > 9.0 then
