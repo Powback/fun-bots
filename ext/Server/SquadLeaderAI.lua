@@ -24,6 +24,8 @@ local m_BotManager = require('BotManager')
 ---@type Utilities
 local m_Utilities = require('__shared/Utilities')
 
+-- transports a squad left as stuck (see WRECK_* below); declared here so every function above them sees the local
+local m_Wrecks = {} -- instanceId -> { Pos = Vec3, Entity = entity }
 local TICK = 0.5               -- seconds between squad updates
 local ARRIVE = 8.0             -- metres: the leader is at the objective
 local SPREAD_ATTACK = 9.0      -- metres: members around an attacked flag
@@ -897,7 +899,7 @@ local m_VehicleAvoid = {}
 -- the vehicles the earlier squads had abandoned there, and squads mounted those abandoned vehicles again once the
 -- avoid time ran out. A wreck is not mounted while it stands within WRECK_MOVED of where it was left, and vehicle
 -- routes pay WRECK_COST per mesh point within WRECK_RADIUS of it (NavZones:Route's danger), so they go round.
-local m_Wrecks = {} -- instanceId -> { Pos = Vec3, Entity = entity }
+-- (m_Wrecks is declared at the top of the file: WreckDanger and Level:Destroy use it before this point)
 local WRECK_MOVED = 10.0
 local WRECK_RADIUS = 8.0
 local WRECK_COST = 500.0

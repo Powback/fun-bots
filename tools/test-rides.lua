@@ -95,4 +95,7 @@ pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))
 assert(pts and pts[1].Position.x == 20, 'all blocked: the closest point, as before')
 RaycastManager = nil
 MESH.Points[5], MESH.Part[5] = nil, nil
-print('PASS: transport names, vehicle route attachment/part/progress/entry/corners, first point on a clear line')
+-- the wreck costs work on a fresh SquadLeaderAI (attempt 60: m_Wrecks declared after WreckDanger was a nil global and
+-- every vehicle route raised; 12397 caught errors, no ride rolled)
+assert(SquadLeaderAI.WreckDanger(nil, MESH) == nil, 'no wrecks: no danger table')
+print('PASS: transport names, vehicle route attachment/part/progress/entry/corners, first point on a clear line, wreck costs')
