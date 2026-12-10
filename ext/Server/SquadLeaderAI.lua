@@ -1133,6 +1133,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			p_Leader._VehicleWaited = 0.0
 			s_Ride.Stage = 'ride'
 			s_Ride.Anchor, s_Ride.AnchorAt = s_VehiclePos:Clone(), p_Now
+			s_Ride.Left, s_Ride.BestToNext = nil, nil
 			s_Ride.RideSince = p_Now
 			s_Ride.Start = s_VehiclePos:Clone()
 			m_Logger:Write(string.format('squad %d/%d: rolling with %d aboard, %d way-points', p_State.Team, p_State.Squad, s_Aboard, #s_Points))
@@ -1170,6 +1171,7 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 		p_Leader._VehicleWaited = 0.0
 		s_Ride.Stage = 'ride'
 		s_Ride.Anchor, s_Ride.AnchorAt = s_VehiclePos:Clone(), p_Now
+		s_Ride.Left, s_Ride.BestToNext = nil, nil
 		s_Ride.RideSince = p_Now
 		s_Ride.Start = s_VehiclePos:Clone()
 		s_Ride.Moved = false
@@ -1222,8 +1224,18 @@ function SquadLeaderAI:_Vehicle(p_State, p_Leader, p_Alive, p_Target, p_Now)
 			s_Ride.Stage = 'dismount'
 			return true
 		end
-		if s_VehiclePos:Distance(s_Ride.Anchor) >= 3.0 then
-			s_Ride.Anchor, s_Ride.AnchorAt = s_VehiclePos:Clone(), p_Now
+		-- progress = along the route: a way-point passed, or 3 m closer to the next one than ever before. Not mere
+		-- displacement: a stalled vehicle backing up and trying again moves 3-5 m to and fro and reset the anchor
+		-- for minutes (attempt 56: a transport held 11 m before its next point at (22,314) for over 3 minutes)
+		local s_Left = #(p_Leader._FollowWayPoints or {})
+		local s_NextPoint = p_Leader._TargetPoint and p_Leader._TargetPoint.Position or nil
+		local s_ToNext = s_NextPoint and _Flat(s_VehiclePos, s_NextPoint) or 0.0
+		if s_Ride.Left == nil or s_Left < s_Ride.Left then
+			s_Ride.Left, s_Ride.BestToNext, s_Ride.AnchorAt = s_Left, s_ToNext, p_Now
+		elseif s_ToNext < (s_Ride.BestToNext or math.huge) - 3.0 then
+			s_Ride.BestToNext, s_Ride.AnchorAt = s_ToNext, p_Now
+		elseif s_Left > s_Ride.Left then
+			s_Ride.Left, s_Ride.BestToNext = s_Left, s_ToNext -- a new route: progress is measured on it from here
 		end
 		if not s_Ride.Moved and s_VehiclePos:Distance(s_Ride.Start) >= 5.0 then s_Ride.Moved = true end
 		-- what the driver is doing (while the ride is new in this code): every 10 s
