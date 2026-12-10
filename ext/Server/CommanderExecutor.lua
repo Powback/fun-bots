@@ -295,6 +295,7 @@ end
 
 local VEHICLE_ATTACH = 25.0   -- metres: the drivable ground must begin this close to the vehicle
 local VEHICLE_HULL = 3.5     -- metres from the vehicle's origin the clear-line check starts (outside its own hull)
+local VEHICLE_ATTACH_GRADE = 0.3 -- the first point may not be further up than this per metre
 local ATTACH_RAYS = 6        -- clear-line checks per route at most
 local VEHICLE_PROGRESS = 70.0 -- metres closer to the objective a ride must get, or it is not worth mounting
 
@@ -326,7 +327,10 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 		local l_Point = s_Mesh.Points[l_Index]
 		local s_Dx, s_Dz = l_Point.X - s_Here.x, l_Point.Z - s_Here.z
 		local s_D = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
-		if s_D > VEHICLE_HULL + 0.5 and s_D <= VEHICLE_ATTACH and math.abs(l_Point.Y - s_Here.y) <= 2.5 then
+		-- and not up a slope steeper than a transport climbs (engine climb test: ~0.25-0.3 from a standstill): a
+		-- transport that slid off a road (attempt 82, (-5,154,139)) was re-routed to a point 6 m up a 0.6 grade
+		if s_D > VEHICLE_HULL + 0.5 and s_D <= VEHICLE_ATTACH and math.abs(l_Point.Y - s_Here.y) <= 2.5
+			and (l_Point.Y - s_Here.y) / s_D <= VEHICLE_ATTACH_GRADE then
 			local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_D
 			local s_Entry = { Index = l_Index, D = s_D }
 			if s_Dot > 0.2 then s_Ahead[#s_Ahead + 1] = s_Entry end
