@@ -420,7 +420,9 @@ local function _ParseMesh(p_Data)
 			-- the minimum lateral clearance along the edge (bake rm21+): under NARROW_EDGE one vehicle at a time
 			-- (SquadLeaderAI's narrow-passage claims); the id is the edge's index in the file
 			local s_Clearance = tonumber(l_Edge[8])
-			local s_Narrow = (s_Clearance ~= nil and s_Clearance < NARROW_EDGE) and l_Index or nil
+			-- keyed by the edge's two points, not its index: rm22 appends transport-only one-way copies of edges, and
+			-- a copy and its original are the same lane
+			local s_Narrow = (s_Clearance ~= nil and s_Clearance < NARROW_EDGE) and (math.min(s_A, s_B) .. ':' .. math.max(s_A, s_B)) or nil
 			table.insert(s_Mesh.Neighbours[s_A], { To = s_B, Cost = s_Cost, Corners = s_Corners, Jumps = s_Jumps, Penalty = 0.0,
 				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow })
 			table.insert(s_Mesh.Neighbours[s_B],

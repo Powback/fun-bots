@@ -1053,8 +1053,8 @@ function SquadLeaderAI:_NarrowPassage(p_State, p_Ride, p_Leader, p_Entity, p_Veh
 		if p_Ride.Held ~= nil then
 			-- the passage is free: on with the parked route
 			_RideCommand(p_Ride, p_Leader, 'ride', p_Ride.Held)
-			m_Logger:Write(string.format('squad %d/%d: narrow passage %d free after %d s, driving on', p_State.Team, p_State.Squad,
-				s_Want, math.floor(p_Now - (p_Ride.YieldSince or p_Now))))
+			m_Logger:Write(string.format('squad %d/%d: narrow passage %s free after %d s, driving on', p_State.Team, p_State.Squad,
+				tostring(s_Want), math.floor(p_Now - (p_Ride.YieldSince or p_Now))))
 			p_Ride.Held, p_Ride.YieldSince = nil, nil
 			p_Ride.AnchorAt = p_Now
 		end
@@ -1065,12 +1065,12 @@ function SquadLeaderAI:_NarrowPassage(p_State, p_Ride, p_Leader, p_Entity, p_Veh
 		p_Ride.Held = p_Leader._FollowWayPoints or {}
 		p_Ride.YieldSince = p_Now
 		_RideCommand(p_Ride, p_Leader, 'wait', {})
-		m_Logger:Write(string.format('squad %d/%d: narrow passage %d held by another vehicle, waiting', p_State.Team, p_State.Squad, s_Want))
+		m_Logger:Write(string.format('squad %d/%d: narrow passage %s held by another vehicle, waiting', p_State.Team, p_State.Squad, tostring(s_Want)))
 	end
 	p_Ride.AnchorAt = p_Now
 	if p_Now - p_Ride.YieldSince > NARROW_WAIT then
-		m_Logger:Write(string.format('squad %d/%d: narrow passage %d still held after %d s, routing again', p_State.Team, p_State.Squad,
-			s_Want, math.floor(NARROW_WAIT)))
+		m_Logger:Write(string.format('squad %d/%d: narrow passage %s still held after %d s, routing again', p_State.Team, p_State.Squad,
+			tostring(s_Want), math.floor(NARROW_WAIT)))
 		p_Ride.Held, p_Ride.YieldSince = nil, nil
 		p_Ride.Stage = 'reroute'
 	end
