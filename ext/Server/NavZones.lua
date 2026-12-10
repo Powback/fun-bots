@@ -20,8 +20,8 @@ NavZones = class('NavZones')
 -- mesh (the same points, connections and junctions) with its own name and points.
 
 ---@type NodeCollection
--- metres of clearance under which a vehicle edge is one vehicle at a time (bake rm21+ edge element 8)
-local NARROW_EDGE = 3.5
+-- metres of clearance under which a vehicle edge is one vehicle at a time (bake rm21+ edge element 8; one lane)
+local NARROW_EDGE = 2.0 -- rm21: 385 edges under 2.0 m incl. the RU bridge (1.7) and the US park exit (1.6); 3.5 m would be 39% of all
 local m_NodeCollection = require('NodeCollection')
 ---@type Logger
 local m_Logger = Logger('NavZones', Debug.Server.PATH)

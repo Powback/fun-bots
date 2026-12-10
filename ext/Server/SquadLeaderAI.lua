@@ -27,7 +27,7 @@ local m_Utilities = require('__shared/Utilities')
 -- transports a squad left as stuck (see WRECK_* below); declared here so every function above them sees the local
 local m_Wrecks = {} -- instanceId -> { Pos = Vec3, Entity = entity }
 local WRECK_COST = 500.0
--- Narrow passages (vehicle edges the bake marks under 3.5 m clearance): one vehicle at a time. Attempt 77: two RU
+-- Narrow passages (vehicle edges the bake marks under 2.0 m clearance): one vehicle at a time. Attempt 77: two RU
 -- transports met on the one-lane bridge going opposite ways and blocked each other. A driver claims a narrow edge
 -- NARROW_CLAIM before it; a driver finding it claimed by another vehicle parks its route and waits, then goes on
 -- when the claim is free, or routes again after NARROW_WAIT. Claims lapse NARROW_STALE after their last refresh.
