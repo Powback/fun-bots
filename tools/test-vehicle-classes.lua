@@ -44,4 +44,16 @@ assert(humveeParts[1] == humveeParts[2] and humveeParts[2] ~= humveeParts[3], 't
 -- a mesh without classes: no class bit, every edge open
 nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = vehicle.points, edges = vehicle.edges } })
 assert(nz:VehicleClassBit(nz:GetVehicleMesh(), controllable('Vehicles/T90/T90')) == nil)
-print('PASS: per-class edges: tanks through the guardrail, transports not, parts per class, classes from the blueprint')
+-- junction kinks (rm24 tightTurns): A(0) - J(1) - B(2) is the short way with a kink at J; the bypass A - B (edge 2)
+-- is longer. A vehicle route takes the bypass; a route without a class (soldiers) keeps the short way.
+nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = {
+	points = { { 0, 0, 0, 5, 0, 0 }, { 10, 0, 0, 5, 0, 0 }, { 10, 0, 10, 5, 0, 0 } },
+	edges = { { 0, 1, 10, {}, 0, {}, 0 }, { 1, 2, 10, {}, 0, {}, 0 }, { 0, 2, 30, {}, 0, {}, 0 } },
+	classes = { { bit = 1, name = 'transport', vehicles = { 'humvee' } } },
+	tightTurns = { { 1, 0, 1, 2 } } } })
+local km = nz:GetVehicleMesh()
+local viaV = nz:Route(km, 1, 3, nil, nil, 1)
+assert(viaV ~= nil and #viaV == 2, 'vehicle: the bypass, got ' .. (viaV and #viaV or 'nil') .. ' points')
+local viaS = nz:Route(km, 1, 3)
+assert(viaS ~= nil and #viaS == 3, 'no class: the short way through the junction')
+print('PASS: per-class edges: tanks through the guardrail, transports not, parts per class, classes from the blueprint, junction kinks take the bypass')

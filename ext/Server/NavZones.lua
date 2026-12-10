@@ -24,6 +24,8 @@ NavZones = class('NavZones')
 local NARROW_EDGE = 2.0 -- rm21: 385 edges under 2.0 m incl. the RU bridge (1.7) and the US park exit (1.6); 3.5 m would be 39% of all
 -- under this the driver holds the line tighter and slower (the RU bridge west exit, 2.2 m, cut by the 4 m reach)
 local TIGHT_EDGE = 2.5
+-- metres added to a vehicle route for a turn through a junction kink the bake lists (it has a bypass)
+local TIGHT_TURN_PENALTY = 500.0
 local m_NodeCollection = require('NodeCollection')
 ---@type Logger
 local m_Logger = Logger('NavZones', Debug.Server.PATH)
@@ -389,6 +391,22 @@ local function _ParseMesh(p_Data)
 	-- guardrail and razor wire IFVs and tanks break, transports do not), from the level's material grid.
 	local s_Masks = type(p_Data.edgeMasks) == 'table' and p_Data.edgeMasks or {}
 	if type(p_Data.classes) == 'table' then s_Mesh.Classes = p_Data.classes end
+	-- kinks at junctions no wheeled vehicle drives (bake rm24+ vehicle.tightTurns: [junction, edge in, edge out,
+	-- bypass], 0-based): the turn in -> junction -> out is penalised for vehicle routes, so they take the bypass
+	if type(p_Data.tightTurns) == 'table' and #p_Data.tightTurns > 0 then
+		s_Mesh.TightTurns = {}
+		for _, l_Turn in ipairs(p_Data.tightTurns) do
+			local s_Junction = math.floor(tonumber(l_Turn[1]) or -1)
+			local s_In, s_Out = s_Edges[(tonumber(l_Turn[2]) or -2) + 1], s_Edges[(tonumber(l_Turn[3]) or -2) + 1]
+			if s_In ~= nil and s_Out ~= nil then
+				local s_A = (math.floor(s_In[1]) == s_Junction) and math.floor(s_In[2]) or math.floor(s_In[1])
+				local s_B = (math.floor(s_Out[1]) == s_Junction) and math.floor(s_Out[2]) or math.floor(s_Out[1])
+				-- 1-based point indices, both directions of travel
+				s_Mesh.TightTurns[(s_A + 1) .. '>' .. (s_Junction + 1) .. '>' .. (s_B + 1)] = true
+				s_Mesh.TightTurns[(s_B + 1) .. '>' .. (s_Junction + 1) .. '>' .. (s_A + 1)] = true
+			end
+		end
+	end
 	for l_Index = 1, #s_Edges do
 		local l_Edge = s_Edges[l_Index]
 		local s_Mask = tonumber(s_Masks[tostring(l_Index - 1)])
@@ -1983,6 +2001,11 @@ function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit)
 						s_Step = s_Step * _RegionSpread(p_Seed, s_Point.X, s_Point.Z)
 					end
 					local s_Cost = s_CurrentCost + s_Step + l_Edge.Penalty
+					-- a vehicle route through a junction kink (rm24 tightTurns): the bypass instead
+					if p_ClassBit ~= nil and p_Zone.TightTurns ~= nil and s_Came[s_Current] ~= nil
+						and p_Zone.TightTurns[s_Came[s_Current] .. '>' .. s_Current .. '>' .. s_To] then
+						s_Cost = s_Cost + TIGHT_TURN_PENALTY
+					end
 					if p_Danger ~= nil then
 						s_Cost = s_Cost + (p_Danger[s_To] or 0.0)
 					end
