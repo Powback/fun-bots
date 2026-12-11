@@ -131,6 +131,31 @@ mate.teamId = 2
 local y2 = bot({ pt(0, 30), pt(0, 60) }); y2.m_Player.teamId = 1
 NOW = 710.0; vm:_UpdateRemoteDrive(y2); assert(y2._RemoteSpeedCap == 14.0, 'enemy ahead: no yield')
 players = {}
+-- 5e. traffic: other MOVING vehicles in our lane ahead
+local traffic = {}
+EntityManager = { GetIterator = function() local i = 0; return { Next = function() i = i + 1; return traffic[i] end } end }
+local realCE, realPE = ControllableEntity, PhysicsEntity
+ControllableEntity = function(e) return e end
+local function car(id, x, z, fx, fz, speed)
+	return { instanceId = id, transform = { trans = Vec3(x, 0, z), forward = Vec3(fx, 0, fz) }, vel = { x = fx * speed, y = 0, z = fz * speed } }
+end
+PhysicsEntity = function(e) if e.vel then return { velocity = e.vel } end return realPE(e) end
+velocity = { x = 0, y = 0, z = 8.0 }
+local function driver(id) local d = bot({ pt(0, 60), pt(0, 90) }); d.m_Player.teamId = 1; d.m_Player.controlledControllable.instanceId = id; return d end
+-- following a slower vehicle 10 m ahead: no faster than it
+traffic = { car(50, 0, 10, 0, 1, 3.0) }
+NOW = 800.0; local t1 = driver(10); vm:_UpdateRemoteDrive(t1); assert(math.abs(t1._RemoteSpeedCap - 2.5) < 1e-6, 'following: ' .. tostring(t1._RemoteSpeedCap))
+-- closer than 7 m behind: stop
+traffic = { car(50, 0, 5, 0, 1, 3.0) }
+NOW = 801.0; local t2 = driver(10); vm:_UpdateRemoteDrive(t2); assert(t2._RemoteSpeedCap == 0.0, 'too close behind: stop')
+-- head-on: the higher id gives way, the lower id passes slowly
+traffic = { car(50, 0, 12, 0, -1, 6.0) }
+NOW = 802.0; local t3 = driver(60); vm:_UpdateRemoteDrive(t3); assert(t3._RemoteSpeedCap == 0.0, 'head-on, higher id: yields')
+NOW = 803.0; local t4 = driver(10); vm:_UpdateRemoteDrive(t4); assert(t4._RemoteSpeedCap == 4.0, 'head-on, lower id: passes slowly')
+-- a parked vehicle in the lane is not traffic (routing and wrecks handle it)
+traffic = { car(50, 0, 10, 0, -1, 0.0) }
+NOW = 804.0; local t5 = driver(60); vm:_UpdateRemoteDrive(t5); assert(t5._RemoteSpeedCap == 14.0, 'parked: no traffic rule')
+traffic = {}; EntityManager = nil; ControllableEntity, PhysicsEntity = realCE, realPE
 -- 6. circling a point 6 m to the side at 3 m/s (no skip: the next point is no better): passed after 6 s
 noseHits = {}
 local f = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 3.0 }
@@ -141,4 +166,4 @@ NOW = 507.0; vm:_UpdateRemoteDrive(f); assert(f._TargetPoint.Position.x == 12, '
 local g = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 0.2 }
 NOW = 600.0; vm:_UpdateRemoteDrive(g); NOW = 608.0; vm:_UpdateRemoteDrive(g)
 assert(g._TargetPoint.Position.x == 6, 'slow near a point is not circling')
-print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind, drops a circled point, brakes for corners, yields to teammates on foot')
+print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind, drops a circled point, brakes for corners, yields to teammates on foot, keeps to traffic rules')

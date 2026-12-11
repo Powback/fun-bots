@@ -410,6 +410,10 @@ local REMOTE_DRIVE_YIELD_AHEAD = 8.0  -- metres: a teammate on foot this far ahe
 local REMOTE_DRIVE_YIELD_SIDE = 2.5   -- ...and this near the vehicle's line makes it brake
 local REMOTE_DRIVE_YIELD_WAIT = 5.0   -- seconds braked for a teammate before creeping on
 local REMOTE_DRIVE_CREEP = 2.0        -- m/s past a teammate who does not move
+local REMOTE_DRIVE_TRAFFIC_AHEAD = 15.0 -- metres: a moving vehicle this far ahead...
+local REMOTE_DRIVE_TRAFFIC_SIDE = 3.0   -- ...and this near our line is traffic
+local REMOTE_DRIVE_FOLLOW_GAP = 7.0     -- metres: closer behind a vehicle than this, stop
+local REMOTE_DRIVE_PASS_SPEED = 4.0     -- m/s past oncoming or crossing traffic
 local REMOTE_DRIVE_DECEL = 4.0       -- m/s^2 assumed braking, for when to start braking before a corner
 local REMOTE_DRIVE_REACHED_NARROW = 1.5 -- on a narrow edge: reached only this close (and never skipped)
 -- Points looked ahead for one that is reached already.
@@ -422,6 +426,29 @@ local REMOTE_DRIVE_STALL_SPEED = 0.8 -- m/s: slower than this with the throttle 
 local REMOTE_DRIVE_STALL_TIME = 3.0  -- seconds standing before the vehicle backs up
 local REMOTE_DRIVE_REVERSE_MAX = 4.0 -- seconds of backing up at most per attempt
 local REMOTE_DRIVE_REVERSE_DONE_DOT = 0.5 -- the point is this far ahead (60 degrees): stop backing up
+
+-- Traffic: every vehicle's position, heading and speed, scanned once per TRAFFIC_SCAN for all drivers.
+local m_Traffic = { At = -10.0, List = {} }
+local TRAFFIC_SCAN = 0.5
+local function _Traffic(p_Now)
+	if p_Now - m_Traffic.At < TRAFFIC_SCAN then return m_Traffic.List end
+	m_Traffic.At = p_Now
+	local s_List = {}
+	local s_Ok = pcall(function()
+		local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
+		local s_Entity = s_Iterator:Next()
+		while s_Entity ~= nil do
+			local s_C = ControllableEntity(s_Entity)
+			local s_T = s_C.transform
+			local s_V = PhysicsEntity(s_Entity).velocity
+			s_List[#s_List + 1] = { Id = s_Entity.instanceId, X = s_T.trans.x, Z = s_T.trans.z, Fx = s_T.forward.x, Fz = s_T.forward.z,
+				Speed = math.sqrt(s_V.x * s_V.x + s_V.z * s_V.z) }
+			s_Entity = s_Iterator:Next()
+		end
+	end)
+	if s_Ok then m_Traffic.List = s_List end
+	return m_Traffic.List
+end
 
 ---Driven by the debug-server (Debug/BotWalker.lua, command drive): along the points it was given, to the last one. No
 ---obstacle handling: where the vehicle gets stuck is the answer.
@@ -577,6 +604,42 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	end
 	if p_Bot._RemoteYieldBlocked then
 		s_Cap = math.min(s_Cap, (s_Now0 - (p_Bot._RemoteYieldSince or s_Now0) < REMOTE_DRIVE_YIELD_WAIT) and 0.0 or REMOTE_DRIVE_CREEP)
+	end
+	-- other MOVING vehicles in our lane ahead (parked ones are the route's and the wreck logic's business):
+	-- following = keep distance and do not outrun it; head-on = the vehicle with the higher id stops and lets the
+	-- other pass (then creeps after REMOTE_DRIVE_YIELD_WAIT), the other slows; crossing = wait when close
+	local s_MyId = nil
+	pcall(function() s_MyId = s_Vehicle.instanceId end)
+	local s_Fw = s_Vehicle.transform.forward
+	local s_Traffic = nil
+	for _, l_V in ipairs(_Traffic(s_Now0)) do
+		if l_V.Id ~= s_MyId and l_V.Speed > 1.0 then
+			local s_Dx, s_Dz = l_V.X - s_Here.x, l_V.Z - s_Here.z
+			local s_Ahead = s_Dx * s_Fw.x + s_Dz * s_Fw.z
+			local s_Side = math.abs(s_Dx * s_Fw.z - s_Dz * s_Fw.x)
+			if s_Ahead > 0.0 and s_Ahead < REMOTE_DRIVE_TRAFFIC_AHEAD and s_Side < REMOTE_DRIVE_TRAFFIC_SIDE then
+				local s_Heading = l_V.Fx * s_Fw.x + l_V.Fz * s_Fw.z
+				local s_Limit
+				if s_Heading > 0.5 then
+					-- following: stop when close, else no faster than it
+					s_Limit = (s_Ahead < REMOTE_DRIVE_FOLLOW_GAP) and 0.0 or math.max(0.0, l_V.Speed - 0.5)
+				elseif s_Heading < -0.5 then
+					-- head-on: one gives way
+					s_Limit = ((s_MyId or 0) > l_V.Id) and 0.0 or REMOTE_DRIVE_PASS_SPEED
+					if s_Limit == 0.0 then s_Traffic = 'yield' end
+				else
+					-- crossing our line
+					s_Limit = (s_Ahead < REMOTE_DRIVE_FOLLOW_GAP) and 0.0 or REMOTE_DRIVE_PASS_SPEED
+				end
+				s_Cap = math.min(s_Cap, s_Limit)
+			end
+		end
+	end
+	if s_Traffic == 'yield' then
+		p_Bot._RemoteTrafficSince = p_Bot._RemoteTrafficSince or s_Now0
+		if s_Now0 - p_Bot._RemoteTrafficSince > REMOTE_DRIVE_YIELD_WAIT and s_Cap == 0.0 then s_Cap = REMOTE_DRIVE_CREEP end
+	else
+		p_Bot._RemoteTrafficSince = nil
 	end
 	p_Bot._RemoteSpeedCap = s_Cap
 	p_Bot._RemoteSpeed = s_Speed
