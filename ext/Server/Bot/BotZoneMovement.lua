@@ -175,7 +175,7 @@ function Bot:_CheckForZoneEntry(p_Point)
 		and math.abs(s_Waypoint.Position.y - s_Here.y) <= ZONE_ENTER_HEIGHT
 	-- Just left the mesh here: on along the path (else it goes on and off the mesh at the same junction).
 	local s_Left = self.m_LeftZoneAt
-	local s_NoEnter = s_Left ~= nil and SharedUtils:GetTime() - s_Left.Time < ZONE_REENTER_TIME and s_Left.Point or nil
+	local s_NoEnter = s_Left ~= nil and Utilities:GetTime() - s_Left.Time < ZONE_REENTER_TIME and s_Left.Point or nil
 
 	if m_NavRoutes:Guides(s_Waypoint.PathIndex, self._Objective) then
 		-- Not onto the mesh from far away (a skipped waypoint): on along the paths then. Back onto the piece it left:
@@ -289,7 +289,7 @@ function Bot:TeleportToMesh(p_Range)
 	local s_Transform = s_Soldier.worldTransform:Clone()
 	s_Transform.trans = s_Mesh.Points[s_Point].Position:Clone()
 	s_Soldier:SetTransform(s_Transform)
-	self._PutOnto = { Point = s_Point, Time = SharedUtils:GetTime() }
+	self._PutOnto = { Point = s_Point, Time = Utilities:GetTime() }
 	self:_EnterZone(m_NavZones:ZoneAtPoint(s_Point, self._Objective) or s_Mesh, s_Point)
 	return self.m_Zone ~= nil
 end
@@ -302,7 +302,7 @@ end
 function Bot:_BackOntoLeftPart(p_Waypoint)
 	local s_Left = self.m_LeftZoneAt
 	local s_Mesh = m_NavZones:GetMesh()
-	if s_Left == nil or s_Mesh == nil or SharedUtils:GetTime() - s_Left.Time >= ZONE_REENTER_PART_TIME then
+	if s_Left == nil or s_Mesh == nil or Utilities:GetTime() - s_Left.Time >= ZONE_REENTER_PART_TIME then
 		return false
 	end
 	local s_Junction = m_NavZones:GetJunction(p_Waypoint)
@@ -410,7 +410,7 @@ function Bot:_EnterZone(p_Zone, p_Point, p_Vehicle, p_Junction)
 		ActionDetours = 0,
 		ArmTime = 0.0,
 		-- Just entered: on the way from the junction to its point, which may be farther than ZONE_RESNAP.
-		Entered = SharedUtils:GetTime(),
+		Entered = Utilities:GetTime(),
 		-- The junction it came onto the mesh at (from a path).
 		EntryJunction = p_Junction,
 		FallTime = 0.0,
@@ -484,11 +484,11 @@ function Bot:_ZoneDecide(p_Rejoined)
 
 	-- The routes are over the mesh of the soldiers, a vehicle leaves its network at the junction closest to the objective.
 	-- Just came onto the mesh from a path: not back there at once (NavRoutes:Next).
-	local s_Avoid = s_State.EntryJunction ~= nil and SharedUtils:GetTime() - s_State.Entered < ZONE_AVOID_ENTRY_TIME
+	local s_Avoid = s_State.EntryJunction ~= nil and Utilities:GetTime() - s_State.Entered < ZONE_AVOID_ENTRY_TIME
 		and self._NavCame or nil
 	local s_Used = nil
 	if self.m_RecentExits ~= nil then
-		local s_Now = SharedUtils:GetTime()
+		local s_Now = Utilities:GetTime()
 		for l_Junction, l_Time in pairs(self.m_RecentExits) do
 			if s_Now - l_Time > ZONE_RECENT_EXIT_TIME then
 				self.m_RecentExits[l_Junction] = nil
@@ -587,10 +587,10 @@ function Bot:_ZoneRejoin()
 	-- On the way there (up to ZONE_REJOIN_FAR, a few metres per second): not snapped back meanwhile (_ZoneResnap).
 	local s_From = s_State.Zone.Points[s_State.Point]
 	local s_Way = s_From ~= nil and s_From.Position:Distance(s_Mesh.Points[l_Point].Position) or 0.0
-	s_State.RejoinUntil = SharedUtils:GetTime() + s_Way / ZONE_REJOIN_SPEED
+	s_State.RejoinUntil = Utilities:GetTime() + s_Way / ZONE_REJOIN_SPEED
 	s_State.Point = l_Point
 	-- On the way there: not snapped back to the closest point (_ZoneResnap), that one has no route.
-	s_State.Entered = SharedUtils:GetTime()
+	s_State.Entered = Utilities:GetTime()
 	s_State.Targets = { { Position = s_Mesh.Points[l_Point].Position, Flags = 0, Point = l_Point } }
 	return true
 end
@@ -610,7 +610,7 @@ function Bot:_ZoneRejoinPoint(p_Objective)
 	if s_State == nil or s_Mesh == nil or s_Current == nil then
 		return nil
 	end
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	local s_Cache = self._RejoinCache
 	if s_Cache ~= nil and s_Cache.Point == s_State.Point and s_Cache.Objective == p_Objective
 		and s_Now - s_Cache.Time < ZONE_REJOIN_CACHE_TIME then
@@ -667,8 +667,8 @@ end
 function Bot:_ZoneResnap()
 	local s_State = self.m_Zone
 	local s_Soldier = self.m_Player.soldier
-	if s_State == nil or s_Soldier == nil or s_State.Vehicle or SharedUtils:GetTime() - s_State.Entered < ZONE_RESNAP_AFTER
-		or (s_State.RejoinUntil ~= nil and SharedUtils:GetTime() < s_State.RejoinUntil) then
+	if s_State == nil or s_Soldier == nil or s_State.Vehicle or Utilities:GetTime() - s_State.Entered < ZONE_RESNAP_AFTER
+		or (s_State.RejoinUntil ~= nil and Utilities:GetTime() < s_State.RejoinUntil) then
 		return
 	end
 	local s_Current = s_State.Zone.Points[s_State.Point]
@@ -1014,13 +1014,13 @@ function Bot:_LeaveZone(p_Junction)
 	self._ShootWayPoints = {}
 
 	local s_Waypoint = p_Junction and p_Junction.Waypoint
-	self.m_LeftZoneAt = p_Junction ~= nil and { Point = p_Junction.Point, Time = SharedUtils:GetTime() } or nil
+	self.m_LeftZoneAt = p_Junction ~= nil and { Point = p_Junction.Point, Time = Utilities:GetTime() } or nil
 	-- The exits it took lately: not again for a while (a loop over junctions next to each other, NavRoutes:Next).
 	if p_Junction ~= nil then
 		self.m_RecentExits = self.m_RecentExits or {}
-		self.m_RecentExits[p_Junction] = SharedUtils:GetTime()
+		self.m_RecentExits[p_Junction] = Utilities:GetTime()
 	end
-	self.m_LeftMeshTime = SharedUtils:GetTime()
+	self.m_LeftMeshTime = Utilities:GetTime()
 	if s_Waypoint == nil and s_State ~= nil and s_State.Vehicle and self.m_Player.controlledControllable ~= nil then
 		s_Waypoint = g_GameDirector:FindClosestPath(self.m_Player.controlledControllable.transform.trans, true, false,
 			VehicleTerrains.Land)
@@ -1084,7 +1084,7 @@ function Bot:OnCombatAreaLeft()
 	if self.m_Player.soldier == nil then
 		return
 	end
-	local s_Border = { Left = SharedUtils:GetTime(), Returned = nil, Inverted = false }
+	local s_Border = { Left = Utilities:GetTime(), Returned = nil, Inverted = false }
 	self.m_Border = s_Border
 	local s_State = self.m_Zone
 	if s_State ~= nil and not s_State.Vehicle then
@@ -1120,7 +1120,7 @@ function Bot:OnCombatAreaReturned()
 	if s_Border == nil then
 		return
 	end
-	s_Border.Returned = SharedUtils:GetTime()
+	s_Border.Returned = Utilities:GetTime()
 	local s_State = self.m_Zone
 	if s_State ~= nil and not s_State.Vehicle then
 		-- Inside again: it waits right here.
@@ -1154,7 +1154,7 @@ function Bot:UpdateBorder()
 	if s_Border == nil then
 		return
 	end
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	if self.m_Player.soldier == nil then
 		self.m_Border = nil
 	elseif s_Border.Returned == nil and s_Now - s_Border.Left > BORDER_GIVE_UP then
@@ -1358,7 +1358,7 @@ function Bot:UpdateZoneMovement(p_DeltaTime)
 	local s_From = s_State.Targets[s_State.Step - 1]
 	local s_FromPosition = s_From ~= nil and s_From.Position
 		or (s_State.Zone.Points[s_State.Point] and s_State.Zone.Points[s_State.Point].Position)
-	if s_FromPosition ~= nil and s_State.FallTime + ZONE_FALL_PAUSE < SharedUtils:GetTime() then
+	if s_FromPosition ~= nil and s_State.FallTime + ZONE_FALL_PAUSE < Utilities:GetTime() then
 		local s_LengthX = s_Target.Position.x - s_FromPosition.x
 		local s_LengthZ = s_Target.Position.z - s_FromPosition.z
 		local s_Length = math.sqrt(s_LengthX * s_LengthX + s_LengthZ * s_LengthZ)
@@ -1369,7 +1369,7 @@ function Bot:UpdateZoneMovement(p_DeltaTime)
 		local s_Expected = s_FromPosition.y + (s_Target.Position.y - s_FromPosition.y) * s_Share
 		if s_Position.y < s_Expected - ZONE_FALL
 			and s_Position.y < math.min(s_FromPosition.y, s_Target.Position.y) - ZONE_FALL_BELOW then
-			s_State.FallTime = SharedUtils:GetTime()
+			s_State.FallTime = Utilities:GetTime()
 			m_Logger:Write(self.m_Player.name .. ' fell off the way in the zone of ' .. s_State.Zone.Name)
 			if self:_ZoneGiveUpConnection(s_Position, s_Target.Position) then
 				return false
@@ -1769,7 +1769,7 @@ function Bot:_ZoneForceAcross(p_Position, p_Point, p_Range, p_Height)
 	local s_Transform = s_Soldier.worldTransform:Clone()
 	s_Transform.trans = s_Target.Position:Clone()
 	s_Soldier:SetTransform(s_Transform)
-	self._PutOnto = { Point = p_Point, Time = SharedUtils:GetTime() }
+	self._PutOnto = { Point = p_Point, Time = Utilities:GetTime() }
 	s_State.Point = p_Point
 	s_State.Avoid = nil
 	s_State.Fails = 0
@@ -1787,7 +1787,7 @@ local PUT_DEADLY_TIME = 5.0
 function Bot:OnDiedAfterPut()
 	local s_Put = self._PutOnto
 	self._PutOnto = nil
-	if s_Put == nil or SharedUtils:GetTime() - s_Put.Time > PUT_DEADLY_TIME then
+	if s_Put == nil or Utilities:GetTime() - s_Put.Time > PUT_DEADLY_TIME then
 		return
 	end
 	m_NavZones:MarkDeadly(s_Put.Point)
@@ -1883,7 +1883,7 @@ function Bot:_ZoneGiveUpConnection(p_Position, p_Target)
 	-- it was killed). Out onto the next point, else back onto its own one (XP1_003: on stairs at MCOM 2 the mesh doesn't
 	-- cover, 20 m from it).
 	if not s_State.Vehicle then
-		local s_Now = SharedUtils:GetTime()
+		local s_Now = Utilities:GetTime()
 		local s_Trap = self.m_ZoneTrap or {}
 		s_Trap[#s_Trap + 1] = { Position = p_Position:Clone(), Time = s_Now }
 		while #s_Trap > ZONE_TRAP_GIVE_UPS do

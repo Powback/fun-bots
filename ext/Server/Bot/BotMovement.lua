@@ -471,7 +471,7 @@ end
 ---@param p_Target Vec3
 ---@return number|nil the strafe to step aside (1 right, -1 left), nil if nobody is in the way
 function Bot:_CrowdStep(p_Position, p_Target)
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	if s_Now - self._CrowdCheckTime < CROWD_CHECK_TIME then
 		return self._CrowdStrafe
 	end
@@ -1132,7 +1132,7 @@ function Bot:UpdateNormalMovement(p_DeltaTime)
 			if self._MeshRetryTimer >= MESH_RETRY_TIME then
 				self._MeshRetryTimer = 0.0
 				if self.m_Zone == nil and math.abs(s_VelocityFalling) < 1.0 and not m_NavRoutes:Guides(self._PathIndex, self._Objective)
-					and SharedUtils:GetTime() - (self.m_LeftMeshTime or -math.huge) > MESH_LEFT_TIME
+					and Utilities:GetTime() - (self.m_LeftMeshTime or -math.huge) > MESH_LEFT_TIME
 					and not self:_PathLeadsToObjective() and self:TryEnterZoneAt(s_SoldierPos) then
 					return
 				end

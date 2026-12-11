@@ -526,7 +526,7 @@ function GameDirector:OnEngineUpdate(p_DeltaTime)
 						l_Objective.assigned[l_BotTeam] < (l_Objective.seats or 1) and
 						-- Not back into the vehicle it just got out of (passenger near an objective, stuck vehicle): parked
 						-- with a free seat, it would be its objective again at once, in and out in a loop.
-						not (l_Bot._LeftVehicle == l_Objective.name and SharedUtils:GetTime() < l_Bot._LeftVehicleUntil) and
+						not (l_Bot._LeftVehicle == l_Objective.name and Utilities:GetTime() < l_Bot._LeftVehicleUntil) and
 						-- Also idle: just spawned, it gets its first objective before it may move.
 						(s_BotStates:IsSoldierState(l_Bot.m_ActiveState) or l_Bot.m_ActiveState == s_BotStates.States.Idle) and
 						self:_GetDistanceFromObjective(l_Objective.name, l_Bot.m_Player.soldier.worldTransform.trans)
@@ -1131,7 +1131,7 @@ function GameDirector:_CheckObjectiveProgress(p_Bot)
 	if s_ToVehicle then
 		-- Not that vehicle for a while: something else to do, no respawn.
 		p_Bot._LeftVehicle = s_Objective
-		p_Bot._LeftVehicleUntil = SharedUtils:GetTime() + s_Registry.VEHICLE_UNREACHABLE_TIME
+		p_Bot._LeftVehicleUntil = Utilities:GetTime() + s_Registry.VEHICLE_UNREACHABLE_TIME
 		p_Bot:SetObjective('')
 		if m_DebugBridge.m_Enabled then
 			local s_Here = s_Soldier.worldTransform.trans
@@ -1198,7 +1198,7 @@ function GameDirector:_CheckVehicleProgress(p_Bot)
 	local s_Registry = Registry.GAME_DIRECTOR
 	-- Told to get out (below) a moment ago and still on it (a seat the exit doesn't free, the state flips back to the
 	-- passenger at once): it respawns.
-	if p_Bot._PassengerExitTime ~= nil and SharedUtils:GetTime() - p_Bot._PassengerExitTime > PASSENGER_EXIT_GRACE then
+	if p_Bot._PassengerExitTime ~= nil and Utilities:GetTime() - p_Bot._PassengerExitTime > PASSENGER_EXIT_GRACE then
 		p_Bot._PassengerExitTime = nil
 		local s_Soldier = p_Bot.m_Player.soldier
 		if s_Soldier ~= nil and p_Bot.m_Player.attachedControllable ~= nil then
@@ -1288,7 +1288,7 @@ function GameDirector:_CheckVehicleProgress(p_Bot)
 		-- Only this one: the driver (if any) is checked on its own. Getting out doesn't always work (checked a moment
 		-- later, above).
 		local s_Here = p_Bot.m_Player.soldier.worldTransform.trans
-		p_Bot._PassengerExitTime = SharedUtils:GetTime()
+		p_Bot._PassengerExitTime = Utilities:GetTime()
 		m_Logger:Write("vehicle of " .. p_Bot.m_Player.name .. " doesn't move, the passenger gets out")
 		if m_DebugBridge.m_Enabled then
 			m_DebugBridge:Event('passenger_out', { bot = p_Bot.m_Player.name, pos = { s_Here.x, s_Here.y, s_Here.z } })
@@ -1311,7 +1311,7 @@ function GameDirector:VehicleStuck(p_Bot, p_Source)
 	local s_Position = s_Vehicle.transform.trans
 	-- Called every frame until the driver is out (VehicleMovement): once.
 	local s_Known = self.m_StuckVehicles['vehicle ' .. tostring(s_Vehicle.instanceId)]
-	if s_Known ~= nil and SharedUtils:GetTime() - s_Known.Time < 3.0 then
+	if s_Known ~= nil and Utilities:GetTime() - s_Known.Time < 3.0 then
 		p_Bot:ExitVehicle()
 		return
 	end
@@ -1323,7 +1323,7 @@ function GameDirector:VehicleStuck(p_Bot, p_Source)
 	end
 	local s_Id = s_Vehicle.instanceId
 	-- Not the next bot into it right away (XP5_003: dirt bikes left at A got stuck there with one bot after the other).
-	self.m_StuckVehicles['vehicle ' .. tostring(s_Id)] = { Position = s_Position:Clone(), Time = SharedUtils:GetTime() }
+	self.m_StuckVehicles['vehicle ' .. tostring(s_Id)] = { Position = s_Position:Clone(), Time = Utilities:GetTime() }
 	local s_Bots = g_BotManager:GetBots()
 	for l_Index = 1, #s_Bots do
 		local l_Bot = s_Bots[l_Index]
@@ -1366,7 +1366,7 @@ function GameDirector:OnCombatArea(p_Player, p_Left)
 	-- all modes (tank superiority: the roads of conquest lead out of it).
 	if s_Bot._RemoteWalk ~= nil then
 		if p_Left then
-			s_Bot.m_Border = { Left = SharedUtils:GetTime(), Returned = nil, Inverted = false }
+			s_Bot.m_Border = { Left = Utilities:GetTime(), Returned = nil, Inverted = false }
 		end
 		return
 	end
@@ -1886,7 +1886,7 @@ end
 ---@param p_EntryId integer
 function GameDirector:ReserveGunshipEntry(p_EntryId)
 	self.m_GunshipReservedEntry = p_EntryId
-	self.m_GunshipReservedUntil = SharedUtils:GetTime() + Registry.COMMON.GUNSHIP_SEAT_RESERVE_TIME
+	self.m_GunshipReservedUntil = Utilities:GetTime() + Registry.COMMON.GUNSHIP_SEAT_RESERVE_TIME
 end
 
 ---@param p_EntryId integer
@@ -1896,7 +1896,7 @@ function GameDirector:IsGunshipEntryReserved(p_EntryId)
 		return false
 	end
 
-	if SharedUtils:GetTime() > self.m_GunshipReservedUntil then
+	if Utilities:GetTime() > self.m_GunshipReservedUntil then
 		self.m_GunshipReservedEntry = nil
 		return false
 	end
@@ -3452,7 +3452,7 @@ function GameDirector:_IsStuckVehicle(p_Name, p_Position)
 	if s_Stuck == nil then
 		return false
 	end
-	if SharedUtils:GetTime() - s_Stuck.Time > STUCK_VEHICLE_TIME or s_Stuck.Position:Distance(p_Position) > STUCK_VEHICLE_MOVED then
+	if Utilities:GetTime() - s_Stuck.Time > STUCK_VEHICLE_TIME or s_Stuck.Position:Distance(p_Position) > STUCK_VEHICLE_MOVED then
 		self.m_StuckVehicles[p_Name] = nil
 		return false
 	end

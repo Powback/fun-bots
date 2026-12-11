@@ -749,7 +749,7 @@ function NavRoutes:_MeshField(p_Target, p_Team, p_Danger)
 	local s_Topology = m_NavZones:GetTopology()
 	local _, s_Cache = self:_Caches(p_Team, p_Danger)
 	local s_DangerVersion = p_Danger ~= nil and m_NavZones:GetDangerVersion() or nil
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	local s_Known = s_Cache[p_Target]
 	if s_Known ~= nil and s_Known.Topology == s_Topology
 		and (s_Known.Danger == s_DangerVersion or s_Now - s_Known.Time < FIELD_REFRESH) then
@@ -792,7 +792,7 @@ end
 function NavRoutes:_Field(p_Target, p_Team, p_Danger)
 	self:_Decay()
 	local s_Topology = m_NavZones:GetTopology()
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	local s_MeshPenalties = m_NavZones:GetPenalties()
 	local s_Cache = self:_Caches(p_Team, p_Danger)
 	local s_DangerVersion = p_Danger ~= nil and m_NavZones:GetDangerVersion() or nil
@@ -924,7 +924,7 @@ end
 ---@param p_Team TeamId|integer
 ---@return table<integer, integer> path -> bots
 function NavRoutes:_Crowd(p_Team)
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	local s_Known = self._Crowds[p_Team]
 	if s_Known ~= nil and s_Now - s_Known.Time < CROWD_TIME then
 		return s_Known.Count
@@ -1238,7 +1238,7 @@ end
 
 ---Lets the penalties of stretches, entries and exits fade (PENALTY_HALF_LIFE).
 function NavRoutes:_Decay()
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	if self._DecayTime == nil or s_Now < self._DecayTime then
 		self._DecayTime = s_Now
 		return

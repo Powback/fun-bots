@@ -853,7 +853,7 @@ function NavZones:_TerrainDumpStep()
 			if s_LevelOk and s_Level:find(l_Name, 1, true) then s_Boxes = l_List; s_T = { Level = l_Name } end
 		end
 		if s_Boxes == nil then self._TerrainDumpDone = true; return true end
-		s_T.Boxes, s_T.Box, s_T.I, s_T.J, s_T.Row, s_T.Cells, s_T.Since = s_Boxes, 1, 0, 0, {}, 0, SharedUtils:GetTime()
+		s_T.Boxes, s_T.Box, s_T.I, s_T.J, s_T.Row, s_T.Cells, s_T.Since = s_Boxes, 1, 0, 0, {}, 0, Utilities:GetTime()
 		self._TerrainDump = s_T
 	end
 	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
@@ -865,7 +865,7 @@ function NavZones:_TerrainDumpStep()
 	for _ = 1, TERRAIN_DUMP_PER_CALL do
 		local s_Box = s_T.Boxes[s_T.Box]
 		if s_Box == nil then
-			m_CheckLogger:Write(string.format('terrain truth done: %d cells, %.1f s', s_T.Cells, SharedUtils:GetTime() - s_T.Since))
+			m_CheckLogger:Write(string.format('terrain truth done: %d cells, %.1f s', s_T.Cells, Utilities:GetTime() - s_T.Since))
 			self._TerrainDumpDone = true
 			return true
 		end
@@ -922,7 +922,7 @@ function NavZones:_GroundDumpStep()
 		end
 		if s_X0 == math.huge then self._GroundDumpDone = true; return true end
 		s_Dump = { X0 = math.floor(s_X0 / GROUND_DUMP_STEP) * GROUND_DUMP_STEP, Z0 = math.floor(s_Z0 / GROUND_DUMP_STEP) * GROUND_DUMP_STEP,
-			X1 = s_X1, Z1 = s_Z1, I = 0, J = 0, Line = {}, Cells = 0, Since = SharedUtils:GetTime(), Objects = {} }
+			X1 = s_X1, Z1 = s_Z1, I = 0, J = 0, Line = {}, Cells = 0, Since = Utilities:GetTime(), Objects = {} }
 		self._GroundDump = s_Dump
 		m_CheckLogger:Write(string.format('ground truth: grid %.0f m from (%.0f,%.0f) to (%.0f,%.0f)', GROUND_DUMP_STEP, s_Dump.X0, s_Dump.Z0, s_Dump.X1, s_Dump.Z1))
 	end
@@ -947,7 +947,7 @@ function NavZones:_GroundDumpStep()
 			-- physics bodies do not name their owner, the spatial entities do: which ones' boxes hold these points
 			-- (on XP1_001: the US vehicle park's pad, hit as StaticPhysicsEntity at 164.5 over terrain at 158-161)
 			self:_GroundOwners({ Vec3(250, 164.5, 388), Vec3(244, 164.5, 372), Vec3(256, 164.5, 404), Vec3(272, 170.3, 376) })
-			m_CheckLogger:Write(string.format('ground truth done: %d cells, %d objects, %.1f s', s_Dump.Cells, #s_List, SharedUtils:GetTime() - s_Dump.Since))
+			m_CheckLogger:Write(string.format('ground truth done: %d cells, %d objects, %.1f s', s_Dump.Cells, #s_List, Utilities:GetTime() - s_Dump.Since))
 			self._GroundDumpDone = true
 			return true
 		end
@@ -1080,7 +1080,7 @@ function NavZones:_VerifyStep()
 	local s_Flags = RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll
 	local s_V = self._Verify
 	if s_V == nil then
-		s_V = { Stage = 'walk', Index = 1, Since = SharedUtils:GetTime(), Off = { walk = 0, vehicle = 0 }, Probed = { walk = 0, vehicle = 0 },
+		s_V = { Stage = 'walk', Index = 1, Since = Utilities:GetTime(), Off = { walk = 0, vehicle = 0 }, Probed = { walk = 0, vehicle = 0 },
 			Worst = { walk = {}, vehicle = {} }, Blocked = 0, Edges = nil, Kinds = {}, Dump = {} }
 		self._Verify = s_V
 	end
@@ -1133,7 +1133,7 @@ function NavZones:_VerifyStep()
 							end
 							s_Budget = s_Budget - 3
 							s_W[#s_W + 1] = string.format('(%.0f,%.0f,%.0f)%+.1f[f%d %s %s %s t%.0f]', s_P.X, s_P.Y, s_P.Z, s_Dy, s_P.Flags or 0,
-								down(0.5), down(1.5), down(3.0), SharedUtils:GetTime())
+								down(0.5), down(1.5), down(3.0), Utilities:GetTime())
 						end
 					end
 				end
@@ -1258,7 +1258,7 @@ function NavZones:_VerifyStep()
 			for l_Kind, l_Count in pairs(s_V.Kinds) do s_KindList[#s_KindList + 1] = l_Kind .. ' ' .. l_Count end
 			table.sort(s_KindList)
 			m_CheckLogger:Write(string.format('nav verify vehicle edges: %d of %d meet a static face within %.1f m of the line at 0.5 or 1.5 m (%s), %.1f s',
-				s_V.Blocked, s_V.Edges and #s_V.Edges or 0, VEHICLE_HALF_WIDTH, table.concat(s_KindList, ', '), SharedUtils:GetTime() - s_V.Since))
+				s_V.Blocked, s_V.Edges and #s_V.Edges or 0, VEHICLE_HALF_WIDTH, table.concat(s_KindList, ', '), Utilities:GetTime() - s_V.Since))
 			for l_First = 1, #s_V.Dump, 80 do
 				m_CheckLogger:Write('nav verify blocked edges: ' .. table.concat(s_V.Dump, ' ', l_First, math.min(#s_V.Dump, l_First + 79)))
 			end
@@ -1287,7 +1287,7 @@ function NavZones:VehicleCheckStep()
 		local s_LevelOk, s_Level = pcall(function() return SharedUtils:GetLevelName() or '' end)
 		for l_Name, l_Boxes in pairs(VEHICLE_WALL_SCAN) do
 			if s_LevelOk and s_Level:find(l_Name, 1, true) then
-				self._WallScan = { Boxes = l_Boxes, Box = 1, I = 0, J = 0, Hits = {}, Count = 0, Cells = 0, Since = SharedUtils:GetTime() }
+				self._WallScan = { Boxes = l_Boxes, Box = 1, I = 0, J = 0, Hits = {}, Count = 0, Cells = 0, Since = Utilities:GetTime() }
 			end
 		end
 	end
@@ -1304,7 +1304,7 @@ function NavZones:_WallScanStep()
 		local s_Box = s_Scan.Boxes[s_Scan.Box]
 		if s_Box == nil then
 			if #s_Scan.Hits > 0 then m_CheckLogger:Write('vehicle wall scan: ' .. table.concat(s_Scan.Hits, ' ')) end
-			m_CheckLogger:Write(string.format('vehicle wall scan done: %d boxes, %d cells, %d hits, %.1f s', #s_Scan.Boxes, s_Scan.Cells, s_Scan.Count, SharedUtils:GetTime() - s_Scan.Since))
+			m_CheckLogger:Write(string.format('vehicle wall scan done: %d boxes, %d cells, %d hits, %.1f s', #s_Scan.Boxes, s_Scan.Cells, s_Scan.Count, Utilities:GetTime() - s_Scan.Since))
 			s_Scan.Done = true
 			return true
 		end
@@ -1909,7 +1909,7 @@ end
 
 ---Lets the danger fade (DANGER_HALF_LIFE).
 function NavZones:_DecayDanger()
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	if self._DangerTime == nil or s_Now < self._DangerTime then
 		self._DangerTime = s_Now
 		return

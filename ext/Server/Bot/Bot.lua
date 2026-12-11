@@ -639,7 +639,7 @@ function Bot:_CheckShouldExitVehicleIfPassenger(p_VehicleEntity, p_OnVehicle)
 	-- vehicle). An AMTRAC in the canal below the quay (MP_017 Rush, 45 m from MCOM 1): the passengers got out in the
 	-- water, stood at the wall for good, respawned in the AMTRAC and got out there again; stage 1 never fell.
 	if s_ShouldExit and m_NavZones:GetMesh() ~= nil and not m_Vehicles:IsAirVehicle(self.m_ActiveVehicle) then
-		local s_Now = SharedUtils:GetTime()
+		local s_Now = Utilities:GetTime()
 		if s_Now < self._PassengerExitCheck then
 			return
 		end

@@ -19,6 +19,7 @@ EntryInputActionEnum, CharacterPoseType, Config, Registry, Debug = {}, {}, {}, {
 Vec3 = function(x, y, z) return { x = x, y = y, z = z } end
 local NOW = 100.0
 SharedUtils = { GetTime = function() return NOW end }
+Utilities = { GetTime = function() return NOW end }
 local players = {}
 PlayerManager = { GetPlayers = function() return players end }
 local velocity = { x = 0, y = 0, z = 0 }

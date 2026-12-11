@@ -307,7 +307,7 @@ local function _DefaultAttackingAction(p_DeltaTime, p_Bot)
 					p_Bot._RocketCooldownTimer = Registry.BOT.ROCKET_RELOAD_COOLDOWN
 					p_Bot._WeaponToUse = BotWeapons.Primary
 				else
-					local s_Now = SharedUtils:GetTime()
+					local s_Now = Utilities:GetTime()
 					if (p_Bot._AtLogTime or -AT_LOG_INTERVAL) + AT_LOG_INTERVAL <= s_Now then
 						p_Bot._AtLogTime = s_Now
 						m_Logger:Write('AT: ' .. tostring(p_Bot.m_Player.name) .. ' fires ' ..
@@ -316,7 +316,7 @@ local function _DefaultAttackingAction(p_DeltaTime, p_Bot)
 							math.floor(p_Bot._DistanceToPlayer + 0.5) .. ' m')
 					end
 				end
-			elseif s_AttackMode == VehicleAttackModes.AttackWithC4 and p_Bot._ChaseCooldown > SharedUtils:GetTime() then
+			elseif s_AttackMode == VehicleAttackModes.AttackWithC4 and p_Bot._ChaseCooldown > Utilities:GetTime() then
 				-- Ran after the vehicle too long with C4 (StateAttacking): the primary weapon for a while.
 				p_Bot._WeaponToUse = BotWeapons.Primary
 			elseif s_AttackMode == VehicleAttackModes.AttackWithC4 then -- C4

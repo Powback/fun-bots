@@ -1280,7 +1280,7 @@ function BotSpawner:_SeatLeft(p_Bot)
 		return false
 	end
 	-- Bots let through a moment ago (their soldier may not be there yet when the next one asks).
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	local s_Claims = self._SeatClaims[s_TeamId] or {}
 	for l_Index = #s_Claims, 1, -1 do
 		if s_Now - s_Claims[l_Index] > SEAT_CLAIM_TIME then
@@ -1342,7 +1342,7 @@ function BotSpawner:_ConquestSpawn(p_Bot, p_Near)
 	-- 50 s later, one after the other (XP1_004 conquest assault). Not for ever: DEAD_END_WAIT_TIME at most.
 	if s_Reason == 'front' then
 		local s_Position = SpawnEntity(s_BestSpawnPoint).transform.trans
-		local s_Now = SharedUtils:GetTime()
+		local s_Now = Utilities:GetTime()
 		if not self:_SeatLeft(p_Bot) and (p_Bot._DeadEndSince == nil or s_Now - p_Bot._DeadEndSince < DEAD_END_WAIT_TIME)
 			and g_GameDirector:IsDeadEndSpawn(s_Position, p_Bot.m_Player.teamId, p_Bot.m_Player.squadId) then
 			p_Bot._DeadEndSince = p_Bot._DeadEndSince or s_Now

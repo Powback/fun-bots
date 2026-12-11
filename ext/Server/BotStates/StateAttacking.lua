@@ -69,7 +69,7 @@ function StateAttacking:Update(p_Bot, p_DeltaTime)
 		p_Bot._ChaseTime = p_Bot._ChaseTime + p_DeltaTime
 		if p_Bot._ChaseTime > CHASE_MAX then
 			p_Bot._ChaseTime = 0.0
-			p_Bot._ChaseCooldown = SharedUtils:GetTime() + CHASE_COOLDOWN
+			p_Bot._ChaseCooldown = Utilities:GetTime() + CHASE_COOLDOWN
 			p_Bot:_ResetActionFlag(s_Action)
 			p_Bot._WeaponToUse = BotWeapons.Primary
 			p_Bot._TargetPitch = 0.0

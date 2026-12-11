@@ -527,7 +527,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	-- 0.1 m/s for a minute, steering locked): back up and swing round until the point is in the front half.
 	-- The same when it stands against something with the throttle on (the raycast showed a hit 1 m ahead
 	-- at the RU main): back up for a moment, then try again; alternating gets it out of a parking bay.
-	local s_Now = SharedUtils:GetTime()
+	local s_Now = Utilities:GetTime()
 	local s_Dot, s_Length = dotTo(s_Points[1])
 	local s_Velocity = PhysicsEntity(s_Vehicle).velocity
 	local s_Speed = math.sqrt(s_Velocity.x * s_Velocity.x + s_Velocity.z * s_Velocity.z)
@@ -576,7 +576,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	if s_Points[1].Narrow ~= nil or s_Points[1].Tight then s_Cap = math.min(s_Cap, REMOTE_DRIVE_NARROW_SPEED) end
 	-- a teammate on foot in the path: brake (the nose rays skip characters, so nothing else sees infantry), then
 	-- after REMOTE_DRIVE_YIELD_WAIT creep on at REMOTE_DRIVE_CREEP so a soldier standing still cannot hold the vehicle
-	local s_Now0 = SharedUtils:GetTime()
+	local s_Now0 = Utilities:GetTime()
 	if s_Now0 - (p_Bot._RemoteYieldCheckAt or -10.0) > 0.25 then
 		p_Bot._RemoteYieldCheckAt = s_Now0
 		p_Bot._RemoteYieldBlocked = false

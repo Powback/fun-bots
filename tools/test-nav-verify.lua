@@ -13,6 +13,7 @@ Debug = { Server = { PATH = false } }
 Events = { Subscribe = function() end, Dispatch = function() end }
 NetEvents = Events
 SharedUtils = { GetTime = function() return 0 end, GetLevelName = function() return 'Levels/TEST/TEST' end }
+Utilities = { GetTime = function() return 0 end }
 RayCastFlags = { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 4, CheckDetailMesh = 8 }
 Vec3 = function(x, y, z)
 	return { x = x, y = y, z = z,

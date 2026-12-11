@@ -11,9 +11,21 @@ end
 -- SharedUtils:GetTime() only counts whole seconds. GetTimeNS() has 1 ms resolution, anchored once to the Unix-time.
 local s_EpochOffset = SharedUtils:GetTime() - SharedUtils:GetTimeNS() / 1000000000
 
----Unix-time in s with sub-second resolution (unlike SharedUtils:GetTime()). Use it for all timings below 1 s.
+-- Game time: the summed Engine:Update deltaTime, anchored to the Unix time at load. It follows vu.TimeScale, so
+-- every bot timer (stuck, waits, claims, cooldowns, contact limits) means the same in game seconds at any timescale;
+-- wall-clock timers ran 4x too slow against the game at timescale 4. Resolution: one frame.
+local s_GameTime = s_EpochOffset + SharedUtils:GetTimeNS() / 1000000000
+Events:Subscribe('Engine:Update', function(p_DeltaTime) s_GameTime = s_GameTime + p_DeltaTime end)
+
+---Game time in s (follows vu.TimeScale; frame resolution). Use it for every bot timing.
 ---@return number
 function Utilities:GetTime()
+	return s_GameTime
+end
+
+---Wall-clock Unix time in s with sub-second resolution, for profiling and real-time limits only.
+---@return number
+function Utilities:GetWallTime()
 	return s_EpochOffset + SharedUtils:GetTimeNS() / 1000000000
 end
 
