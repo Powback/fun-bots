@@ -408,6 +408,7 @@ local REMOTE_DRIVE_MAX_SPEED = 14.0   -- m/s top speed of a remote drive (downhi
 local REMOTE_DRIVE_NARROW_SPEED = 6.0 -- m/s on a narrow edge
 local REMOTE_DRIVE_YIELD_AHEAD = 8.0  -- metres: a teammate on foot this far ahead...
 local REMOTE_DRIVE_YIELD_SIDE = 2.5   -- ...and this near the vehicle's line makes it brake
+local REMOTE_DRIVE_YIELD_CLOSE = 4.0  -- metres: a teammate this close ahead holds the vehicle, no creeping
 local REMOTE_DRIVE_YIELD_WAIT = 5.0   -- seconds braked for a teammate before creeping on
 local REMOTE_DRIVE_CREEP = 2.0        -- m/s past a teammate who does not move
 local REMOTE_DRIVE_TRAFFIC_AHEAD = 15.0 -- metres: a moving vehicle this far ahead...
@@ -580,7 +581,11 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	if s_Now0 - (p_Bot._RemoteYieldCheckAt or -10.0) > 0.25 then
 		p_Bot._RemoteYieldCheckAt = s_Now0
 		p_Bot._RemoteYieldBlocked = false
+		p_Bot._RemoteYieldClose = false
 		local s_Forward0 = s_Vehicle.transform.forward
+		-- look as far ahead as the vehicle needs to stop (attempt 85: 3 friendly roadkills with an 8 m look-ahead,
+		-- while 14 m/s needs ~24 m), plus a margin
+		local s_YieldAhead = math.max(REMOTE_DRIVE_YIELD_AHEAD, s_Speed * s_Speed / (2.0 * REMOTE_DRIVE_DECEL) + 4.0)
 		local s_Team = p_Bot.m_Player.teamId
 		for _, l_Player in pairs(PlayerManager:GetPlayers()) do
 			local s_Soldier = l_Player.soldier
@@ -590,9 +595,10 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 				local s_Dx, s_Dz = s_Pos.x - s_Here.x, s_Pos.z - s_Here.z
 				local s_Ahead = s_Dx * s_Forward0.x + s_Dz * s_Forward0.z
 				local s_Side = math.abs(s_Dx * s_Forward0.z - s_Dz * s_Forward0.x)
-				if s_Ahead > 0.0 and s_Ahead < REMOTE_DRIVE_YIELD_AHEAD and s_Side < REMOTE_DRIVE_YIELD_SIDE then
+				if s_Ahead > 0.0 and s_Ahead < s_YieldAhead and s_Side < REMOTE_DRIVE_YIELD_SIDE then
 					p_Bot._RemoteYieldBlocked = true
-					break
+					-- right at the nose: never creep on, whatever the wait
+					if s_Ahead < REMOTE_DRIVE_YIELD_CLOSE then p_Bot._RemoteYieldClose = true end
 				end
 			end
 		end
@@ -603,7 +609,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 		end
 	end
 	if p_Bot._RemoteYieldBlocked then
-		s_Cap = math.min(s_Cap, (s_Now0 - (p_Bot._RemoteYieldSince or s_Now0) < REMOTE_DRIVE_YIELD_WAIT) and 0.0 or REMOTE_DRIVE_CREEP)
+		s_Cap = math.min(s_Cap, (p_Bot._RemoteYieldClose or s_Now0 - (p_Bot._RemoteYieldSince or s_Now0) < REMOTE_DRIVE_YIELD_WAIT) and 0.0 or REMOTE_DRIVE_CREEP)
 	end
 	-- other MOVING vehicles in our lane ahead (parked ones are the route's and the wreck logic's business):
 	-- following = keep distance and do not outrun it; head-on = the vehicle with the higher id stops and lets the

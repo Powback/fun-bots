@@ -128,6 +128,19 @@ players = { mate }
 local y1 = bot({ pt(0, 30), pt(0, 60) }); y1.m_Player.teamId = 1
 NOW = 700.0; vm:_UpdateRemoteDrive(y1); assert(y1._RemoteSpeedCap == 0.0, 'teammate ahead: brake, got ' .. tostring(y1._RemoteSpeedCap))
 NOW = 706.0; vm:_UpdateRemoteDrive(y1); assert(y1._RemoteSpeedCap == 2.0, 'after 5 s: creep, got ' .. tostring(y1._RemoteSpeedCap))
+-- a teammate right at the nose (3 m): no creeping, however long
+velocity = { x = 0, y = 0, z = 1.0 }
+mate.soldier.worldTransform.trans = Vec3(0.5, 0, 3)
+local y3 = bot({ pt(0, 30), pt(0, 60) }); y3.m_Player.teamId = 1
+NOW = 720.0; vm:_UpdateRemoteDrive(y3); NOW = 727.0; vm:_UpdateRemoteDrive(y3)
+assert(y3._RemoteSpeedCap == 0.0, 'teammate at the nose: held, got ' .. tostring(y3._RemoteSpeedCap))
+-- at 14 m/s a teammate 20 m ahead is inside the braking distance: brake
+velocity = { x = 0, y = 0, z = 14.0 }
+mate.soldier.worldTransform.trans = Vec3(0.5, 0, 20)
+local y4 = bot({ pt(0, 60), pt(0, 90) }); y4.m_Player.teamId = 1
+NOW = 730.0; vm:_UpdateRemoteDrive(y4); assert(y4._RemoteSpeedCap == 0.0, 'fast: teammate 20 m ahead, brake, got ' .. tostring(y4._RemoteSpeedCap))
+velocity = { x = 0, y = 0, z = 6.0 }
+mate.soldier.worldTransform.trans = Vec3(0.5, 0, 5)
 mate.teamId = 2
 local y2 = bot({ pt(0, 30), pt(0, 60) }); y2.m_Player.teamId = 1
 NOW = 710.0; vm:_UpdateRemoteDrive(y2); assert(y2._RemoteSpeedCap == 14.0, 'enemy ahead: no yield')
