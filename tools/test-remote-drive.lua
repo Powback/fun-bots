@@ -19,6 +19,8 @@ EntryInputActionEnum, CharacterPoseType, Config, Registry, Debug = {}, {}, {}, {
 Vec3 = function(x, y, z) return { x = x, y = y, z = z } end
 local NOW = 100.0
 SharedUtils = { GetTime = function() return NOW end }
+local players = {}
+PlayerManager = { GetPlayers = function() return players end }
 local velocity = { x = 0, y = 0, z = 0 }
 PhysicsEntity = function() return { velocity = velocity } end
 local noseHits = {}
@@ -118,6 +120,17 @@ local c1 = bot({ pt(0, 10), pt(10, 10) }); vm:_UpdateRemoteDrive(c1)
 assert(c1._RemoteSpeedCap == 6.0, 'corner cap ' .. tostring(c1._RemoteSpeedCap))
 local c2 = bot({ pt(0, 10), pt(0, 40) }); vm:_UpdateRemoteDrive(c2)
 assert(c2._RemoteSpeedCap == 14.0, 'straight: top speed ' .. tostring(c2._RemoteSpeedCap))
+-- 5d. a teammate on foot 5 m ahead on the line: brake (cap 0); after 5 s creep at 2 m/s; an enemy there: no yield
+velocity = { x = 0, y = 0, z = 6.0 }
+local mate = { teamId = 1, soldier = { worldTransform = { trans = Vec3(0.5, 0, 5) } } }
+players = { mate }
+local y1 = bot({ pt(0, 30), pt(0, 60) }); y1.m_Player.teamId = 1
+NOW = 700.0; vm:_UpdateRemoteDrive(y1); assert(y1._RemoteSpeedCap == 0.0, 'teammate ahead: brake, got ' .. tostring(y1._RemoteSpeedCap))
+NOW = 706.0; vm:_UpdateRemoteDrive(y1); assert(y1._RemoteSpeedCap == 2.0, 'after 5 s: creep, got ' .. tostring(y1._RemoteSpeedCap))
+mate.teamId = 2
+local y2 = bot({ pt(0, 30), pt(0, 60) }); y2.m_Player.teamId = 1
+NOW = 710.0; vm:_UpdateRemoteDrive(y2); assert(y2._RemoteSpeedCap == 14.0, 'enemy ahead: no yield')
+players = {}
 -- 6. circling a point 6 m to the side at 3 m/s (no skip: the next point is no better): passed after 6 s
 noseHits = {}
 local f = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 3.0 }
@@ -128,4 +141,4 @@ NOW = 507.0; vm:_UpdateRemoteDrive(f); assert(f._TargetPoint.Position.x == 12, '
 local g = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 0.2 }
 NOW = 600.0; vm:_UpdateRemoteDrive(g); NOW = 608.0; vm:_UpdateRemoteDrive(g)
 assert(g._TargetPoint.Position.x == 6, 'slow near a point is not circling')
-print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind, drops a circled point, brakes for corners')
+print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind, drops a circled point, brakes for corners, yields to teammates on foot')

@@ -406,6 +406,10 @@ end
 local REMOTE_DRIVE_REACHED = 4.0
 local REMOTE_DRIVE_MAX_SPEED = 14.0   -- m/s top speed of a remote drive (downhill runs reached 20 into the canal)
 local REMOTE_DRIVE_NARROW_SPEED = 6.0 -- m/s on a narrow edge
+local REMOTE_DRIVE_YIELD_AHEAD = 8.0  -- metres: a teammate on foot this far ahead...
+local REMOTE_DRIVE_YIELD_SIDE = 2.5   -- ...and this near the vehicle's line makes it brake
+local REMOTE_DRIVE_YIELD_WAIT = 5.0   -- seconds braked for a teammate before creeping on
+local REMOTE_DRIVE_CREEP = 2.0        -- m/s past a teammate who does not move
 local REMOTE_DRIVE_DECEL = 4.0       -- m/s^2 assumed braking, for when to start braking before a corner
 local REMOTE_DRIVE_REACHED_NARROW = 1.5 -- on a narrow edge: reached only this close (and never skipped)
 -- Points looked ahead for one that is reached already.
@@ -543,6 +547,37 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 		end
 	end
 	if s_Points[1].Narrow ~= nil or s_Points[1].Tight then s_Cap = math.min(s_Cap, REMOTE_DRIVE_NARROW_SPEED) end
+	-- a teammate on foot in the path: brake (the nose rays skip characters, so nothing else sees infantry), then
+	-- after REMOTE_DRIVE_YIELD_WAIT creep on at REMOTE_DRIVE_CREEP so a soldier standing still cannot hold the vehicle
+	local s_Now0 = SharedUtils:GetTime()
+	if s_Now0 - (p_Bot._RemoteYieldCheckAt or -10.0) > 0.25 then
+		p_Bot._RemoteYieldCheckAt = s_Now0
+		p_Bot._RemoteYieldBlocked = false
+		local s_Forward0 = s_Vehicle.transform.forward
+		local s_Team = p_Bot.m_Player.teamId
+		for _, l_Player in pairs(PlayerManager:GetPlayers()) do
+			local s_Soldier = l_Player.soldier
+			if l_Player.teamId == s_Team and s_Soldier ~= nil and l_Player ~= p_Bot.m_Player
+				and (l_Player.controlledControllable == nil or l_Player.controlledControllable == s_Soldier) then
+				local s_Pos = s_Soldier.worldTransform.trans
+				local s_Dx, s_Dz = s_Pos.x - s_Here.x, s_Pos.z - s_Here.z
+				local s_Ahead = s_Dx * s_Forward0.x + s_Dz * s_Forward0.z
+				local s_Side = math.abs(s_Dx * s_Forward0.z - s_Dz * s_Forward0.x)
+				if s_Ahead > 0.0 and s_Ahead < REMOTE_DRIVE_YIELD_AHEAD and s_Side < REMOTE_DRIVE_YIELD_SIDE then
+					p_Bot._RemoteYieldBlocked = true
+					break
+				end
+			end
+		end
+		if p_Bot._RemoteYieldBlocked then
+			p_Bot._RemoteYieldSince = p_Bot._RemoteYieldSince or s_Now0
+		else
+			p_Bot._RemoteYieldSince = nil
+		end
+	end
+	if p_Bot._RemoteYieldBlocked then
+		s_Cap = math.min(s_Cap, (s_Now0 - (p_Bot._RemoteYieldSince or s_Now0) < REMOTE_DRIVE_YIELD_WAIT) and 0.0 or REMOTE_DRIVE_CREEP)
+	end
 	p_Bot._RemoteSpeedCap = s_Cap
 	p_Bot._RemoteSpeed = s_Speed
 	-- The point behind and room ahead: a forward U-turn at full lock (the vehicles turn well going forward,
