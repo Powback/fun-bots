@@ -85,6 +85,7 @@ require('CommanderAI')
 require('BotDebugPublisher')
 require('Suppression')
 require('Roadkills')
+require('ClockProbe')
 ---@type AimEvaluation
 local m_AimEvaluation = require('AimEvaluation')
 ---@type ServerRaycasts
