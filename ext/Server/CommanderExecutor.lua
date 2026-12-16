@@ -284,6 +284,12 @@ local function _Command(p_Bot, p_OrderId, p_Points)
 	p_Bot._FollowTargetPlayer = nil -- a member following its squad leader: the order wins
 	p_Bot._RemoteWalk = { CommandId = _CommandId(p_OrderId) }
 	p_Bot._FollowWayPoints = p_Points
+	-- A new route starts with no obstacle history: a retry count or skip left from the last walk made the
+	-- movement code skip the first points of this one.
+	p_Bot._ObstacleRetryCounter = 0
+	p_Bot._StuckTimer = 0.0
+	p_Bot._LastWayDistance = 1000.0
+	if p_Bot._ResetObstacleSequence ~= nil then p_Bot:_ResetObstacleSequence() end
 	Events:Dispatch('RMCommander:UnitOrder', p_Bot.m_Player.id, p_OrderId)
 end
 
@@ -639,14 +645,22 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 				s_Arrived = s_Arrived + 1
 			else
 				local s_Here = s_Soldier.worldTransform.trans
-				if #s_Bot._FollowWayPoints == 0 or s_Here:Distance(l_Entry.End) <= END_RANGE then
+				-- Arrived = at the end point. An empty way-point list alone is not arrival: the movement code's
+				-- obstacle handling skips way-points it cannot reach, and used up a whole route this way while the
+				-- bot stood 14-20 m short (vu-devenv mac-test-20261216-070132/-070157 reported "1/1 arrived").
+				-- On the map (x/z), like the 2D click the order came from: the end's height is a ground raycast from
+				-- above, which can hit a roof or canopy metres over where the bot stands (-072743: 0.3 m away on the
+				-- map, never "arrived" in 3D).
+				local s_UsedUp = #s_Bot._FollowWayPoints == 0
+				local s_MapDistance = math.sqrt((s_Here.x - l_Entry.End.x) ^ 2 + (s_Here.z - l_Entry.End.z) ^ 2)
+				if s_MapDistance <= END_RANGE then
 					l_Entry.Arrived = true
 					s_Bot._FollowWayPoints = {} -- hold the spot
 					s_Arrived = s_Arrived + 1
-				elseif s_Here:Distance(l_Entry.Anchor) >= 1.0 then
+				elseif not s_UsedUp and s_Here:Distance(l_Entry.Anchor) >= 1.0 then
 					l_Entry.Anchor, l_Entry.AnchorTime = s_Here:Clone(), s_Now
 					s_Walking = s_Walking + 1
-				elseif s_Now - l_Entry.AnchorTime > STUCK_TIME then
+				elseif s_UsedUp or s_Now - l_Entry.AnchorTime > STUCK_TIME then
 					-- No progress on this connection: give it up for everyone (penalty, removed once NavDynamic's
 					-- raycast finds geometry in the way), and route the bot around it. After MAX_REROUTES it
 					-- holds where it got to, and says so.

@@ -1425,7 +1425,9 @@ function Bot:UpdateNormalMovement(p_DeltaTime)
 
 				self._OnSwitch = false
 
-				for _ = 1, math.abs(s_PointIncrement) do
+				-- A way-point list has no way back: "go back and try again" (a negative increment, meant for the path
+				-- index) retries the same point instead of dropping points ahead of the bot.
+				for _ = 1, math.max(s_PointIncrement, 0) do
 					-- Following a player the last point stays (the player goes on), walked the last one is the goal.
 					if #self._FollowWayPoints > 1 or (self._RemoteWalk ~= nil and #self._FollowWayPoints > 0) then
 						table.remove(self._FollowWayPoints, 1)
