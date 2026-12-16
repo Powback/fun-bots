@@ -163,13 +163,16 @@ local ISLAND_REPORT = 60.0 -- metres: a bot's mesh part ending this far from the
 ---The mesh point closest to p_Position among the points of one connected part. The mesh falls apart into
 ---parts (Mesh.Part[point]) and a route only exists inside one, so the geometrically closest point to a
 ---click is often unreachable for the bot (another part: a roof, the carrier, a fenced yard).
-local function _ClosestInPart(p_Mesh, p_Part, p_Position, p_Parts)
+---p_Flat: compare on the map only (x/z). For an order clicked on the 2D map the height is a raycast from above,
+---which stops on whatever is on top (a canopy, a walkway, a roof) rather than the street the click meant.
+local function _ClosestInPart(p_Mesh, p_Part, p_Position, p_Parts, p_Flat)
 	local s_Parts = p_Parts or p_Mesh.Part
 	local s_Best, s_BestDistance = nil, math.huge
 	local s_X, s_Y, s_Z = p_Position.x, p_Position.y, p_Position.z
+	local s_HeightWeight = p_Flat and 0.0 or 2.0
 	for l_Index, l_Point in ipairs(p_Mesh.Points) do
 		if s_Parts[l_Index] == p_Part then
-			local s_Distance = (l_Point.X - s_X) ^ 2 + ((l_Point.Y - s_Y) * 2.0) ^ 2 + (l_Point.Z - s_Z) ^ 2
+			local s_Distance = (l_Point.X - s_X) ^ 2 + ((l_Point.Y - s_Y) * s_HeightWeight) ^ 2 + (l_Point.Z - s_Z) ^ 2
 			if s_Distance < s_BestDistance then
 				s_Best, s_BestDistance = l_Index, s_Distance
 			end
@@ -183,7 +186,8 @@ end
 -- walk mesh islands already reported, per mesh and pair of parts (logged once each)
 local m_IslandReports = setmetatable({}, { __mode = 'k' })
 
-local function _Route(p_Bot, p_End)
+---p_Flat: p_End came from a 2D map point (see _ClosestInPart).
+local function _Route(p_Bot, p_End, p_Flat)
 	local s_Mesh = m_NavZones:GetMesh()
 	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no nav-mesh on this level' end
 	-- Where the bot gets onto the mesh. The single closest point can be a little island (a few points in a
@@ -209,7 +213,7 @@ local function _Route(p_Bot, p_End)
 
 	local s_From, s_To, s_ToDistance = nil, nil, math.huge
 	for l_Part, l_Start in pairs(s_Candidates) do
-		local l_End = _ClosestInPart(s_Mesh, l_Part, p_End)
+		local l_End = _ClosestInPart(s_Mesh, l_Part, p_End, nil, p_Flat)
 		if l_End ~= nil then
 			local l_Point = s_Mesh.Points[l_End]
 			local l_Distance = (l_Point.X - p_End.x) ^ 2 + (l_Point.Z - p_End.z) ^ 2
@@ -284,6 +288,12 @@ local function _Command(p_Bot, p_OrderId, p_Points)
 	p_Bot._FollowTargetPlayer = nil -- a member following its squad leader: the order wins
 	p_Bot._RemoteWalk = { CommandId = _CommandId(p_OrderId) }
 	p_Bot._FollowWayPoints = p_Points
+	-- A new route starts with no obstacle history: a retry count or skip left from the last walk made the
+	-- movement code skip the first points of this one.
+	p_Bot._ObstacleRetryCounter = 0
+	p_Bot._StuckTimer = 0.0
+	p_Bot._LastWayDistance = 1000.0
+	if p_Bot._ResetObstacleSequence ~= nil then p_Bot:_ResetObstacleSequence() end
 	Events:Dispatch('RMCommander:UnitOrder', p_Bot.m_Player.id, p_OrderId)
 end
 
@@ -502,6 +512,8 @@ function CommanderExecutor:_Start(p_Order)
 
 	-- where to: regroup on the squad leader (any player, human or bot), everything else on the order point
 	local s_Centre = nil
+	-- A point clicked on the 2D map has no height (0): _Ground supplies one, and routing ignores it.
+	local s_Flat = false
 	if p_Order.kind == 'regroup' then
 		for _, l_Player in ipairs(PlayerManager:GetPlayersBySquad(p_Order.team, s_Bots[1].m_Player.squadId)) do
 			if l_Player.isSquadLeader and l_Player.soldier ~= nil then
@@ -510,6 +522,7 @@ function CommanderExecutor:_Start(p_Order)
 		end
 		if s_Centre == nil then s_Centre = s_Bots[1].m_Player.soldier.worldTransform.trans:Clone() end
 	else
+		s_Flat = p_Order.y == nil or p_Order.y == 0
 		s_Centre = _Ground(p_Order.x, p_Order.y, p_Order.z)
 		if s_Centre == nil then return _Status(s_Id, 'failed', 'no ground at that point') end
 	end
@@ -522,13 +535,13 @@ function CommanderExecutor:_Start(p_Order)
 		local s_Angle = (l_Index - 1) / #s_Bots * 2 * math.pi
 		local s_End = s_Centre
 		if #s_Bots > 1 then s_End = s_Centre + Vec3(math.cos(s_Angle) * SPREAD, 0, math.sin(s_Angle) * SPREAD) end
-		local s_Points, s_Reach, s_Note = _Route(l_Bot, s_End)
+		local s_Points, s_Reach, s_Note = _Route(l_Bot, s_End, s_Flat)
 		if s_Points == nil then
 			s_Failures[#s_Failures + 1] = s_Reach -- the reason
 		else
 			_Command(l_Bot, s_Id, s_Points)
 			local s_Here = l_Bot.m_Player.soldier.worldTransform.trans:Clone()
-			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Target = s_End, Anchor = s_Here, AnchorTime = s_Now, Reroutes = 0 }
+			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Target = s_End, Anchor = s_Here, AnchorTime = s_Now, Reroutes = 0, Flat = s_Flat }
 			s_ShortNote = s_ShortNote or s_Note
 		end
 	end
@@ -639,14 +652,22 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 				s_Arrived = s_Arrived + 1
 			else
 				local s_Here = s_Soldier.worldTransform.trans
-				if #s_Bot._FollowWayPoints == 0 or s_Here:Distance(l_Entry.End) <= END_RANGE then
+				-- Arrived = at the end point. An empty way-point list alone is not arrival: the movement code's
+				-- obstacle handling skips way-points it cannot reach, and used up a whole route this way while the
+				-- bot stood 14-20 m short (vu-devenv mac-test-20261216-070132/-070157 reported "1/1 arrived").
+				-- On the map (x/z), like the 2D click the order came from: the end's height is a ground raycast from
+				-- above, which can hit a roof or canopy metres over where the bot stands (-072743: 0.3 m away on the
+				-- map, never "arrived" in 3D).
+				local s_UsedUp = #s_Bot._FollowWayPoints == 0
+				local s_MapDistance = math.sqrt((s_Here.x - l_Entry.End.x) ^ 2 + (s_Here.z - l_Entry.End.z) ^ 2)
+				if s_MapDistance <= END_RANGE then
 					l_Entry.Arrived = true
 					s_Bot._FollowWayPoints = {} -- hold the spot
 					s_Arrived = s_Arrived + 1
-				elseif s_Here:Distance(l_Entry.Anchor) >= 1.0 then
+				elseif not s_UsedUp and s_Here:Distance(l_Entry.Anchor) >= 1.0 then
 					l_Entry.Anchor, l_Entry.AnchorTime = s_Here:Clone(), s_Now
 					s_Walking = s_Walking + 1
-				elseif s_Now - l_Entry.AnchorTime > STUCK_TIME then
+				elseif s_UsedUp or s_Now - l_Entry.AnchorTime > STUCK_TIME then
 					-- No progress on this connection: give it up for everyone (penalty, removed once NavDynamic's
 					-- raycast finds geometry in the way), and route the bot around it. After MAX_REROUTES it
 					-- holds where it got to, and says so.
@@ -661,7 +682,7 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 					l_Entry.Reroutes = (l_Entry.Reroutes or 0) + 1
 					local s_Points = nil
 					if l_Entry.Reroutes <= MAX_REROUTES then
-						s_Points = _Route(s_Bot, l_Entry.Target or l_Entry.End)
+						s_Points = _Route(s_Bot, l_Entry.Target or l_Entry.End, l_Entry.Flat)
 					end
 					if s_Points ~= nil then
 						_Command(s_Bot, l_Id, s_Points)
