@@ -1,6 +1,6 @@
--- Deterministic tests for the ride code: transport selection by name and the vehicle route (attachment,
--- part choice, progress, entry point, corners). Run with a Lua 5.4 runner (vu-devenv tools/lua54):
---   tools/lua54 tools/test-rides.lua        (luajit cannot parse the 5.3 operators these files use)
+-- Deterministic tests for BotCommands:RouteVehicle, the vehicle route (attachment, part choice, progress, entry
+-- point, corners). Run with a Lua 5.4 runner (vu-devenv tools/lua54):
+--   tools/lua54 tools/test-vehicle-route.lua       (luajit cannot parse the 5.3 operators these files use)
 local HERE = arg and arg[0] and arg[0]:match('^(.*)/tools/[^/]+$') or '.'
 
 -- VEXT environment stubs: enough to load the modules without the engine
@@ -23,7 +23,7 @@ end
 package.preload['BotManager'] = function() return {} end
 package.preload['BotSpawner'] = function() return {} end
 package.preload['__shared/Utilities'] = function() return { GetTime = function() return 0 end } end
-package.preload['PluginManager'] = function() return {} end
+package.preload['PluginManager'] = function() return { CallHook = function() return nil end, Register = function() end } end
 package.preload['Vehicles'] = function() return { GetVehicleByEntity = function() return nil end, GetVehicleNameOfEntity = function(_, e) return e.name end } end
 
 -- the vehicle mesh: three points on a line, the last in another part; routes are the pair, corners one bend
@@ -49,16 +49,10 @@ local nav = {
 	Positions = function(_, mesh, route) local b = mesh.Points[route[#route]]; return { { Position = Vec3(-10, 160, 0) }, { Position = Vec3(b.X, b.Y, b.Z) } } end,
 }
 package.preload['NavZones'] = function() return nav end
-g_CommanderExecutor, g_SquadLeaderAI = {}, {} -- skip the constructors
-dofile(HERE .. '/ext/Server/CommanderExecutor.lua')
-dofile(HERE .. '/ext/Server/SquadLeaderAI.lua')
-local executor = setmetatable({}, CommanderExecutor)
+g_BotCommands = {} -- skip the constructor
+dofile(HERE .. '/ext/Server/BotCommands.lua')
+local executor = setmetatable({}, BotCommands)
 
--- transport names: RealityMod's transports yes, armour and air no
-local isT = SquadLeaderAI._IsTransportName
-assert(isT('Vehicles/HumveeArmored/HumveeArmored') and isT('Vehicles/GAZ-3937_Vodnik/GAZ-3937_Vodnik') and isT('Vehicles/MTVR/MTVR_Transport'))
-assert(not isT('Vehicles/LAV25/LAV25') and not isT('Vehicles/T90/T90') and not isT('Vehicles/M1A2/M1A2') and not isT('Vehicles/BTR90/BTR90'))
-assert(not isT('Vehicles/AH1Z/AH1Z') and not isT(nil) and not isT(''))
 
 local function bot(x, z, y, driver)
 	local vehicle = { transform = { trans = Vec3(x, y or 160, z), forward = Vec3(0, 0, 1) } }
@@ -94,33 +88,4 @@ RaycastManager = { CollisionRaycast = function(_, a, b) return { { position = b 
 pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))
 assert(pts and pts[1].Position.x == 20, 'all blocked: the closest point, as before')
 RaycastManager = nil
-MESH.Points[5], MESH.Part[5] = nil, nil
--- the wreck costs work on a fresh SquadLeaderAI (attempt 60: m_Wrecks declared after WreckDanger was a nil global and
--- every vehicle route raised; 12397 caught errors, no ride rolled)
-assert(SquadLeaderAI.WreckDanger(nil, MESH) == nil, 'no wrecks: no danger table')
--- narrow passages: the first vehicle claims the narrow edge ahead, the second parks its route and waits, then drives
--- on once the first is past (claim released) or its claim went stale
-do
-	local commands = {}
-	g_CommanderExecutor.CommandBot = function(_, b, tag, pts) commands[#commands + 1] = { b = b, tag = tag, n = #pts }; b._FollowWayPoints = pts; b._RemoteWalk = { CommandId = 'sl:' .. tag } end
-	local function route() return { { Position = Vec3(0, 0, 10) }, { Position = Vec3(0, 0, 20), Narrow = 7 }, { Position = Vec3(0, 0, 40), Narrow = 7 }, { Position = Vec3(0, 0, 60) } } end
-	local va, vb = { instanceId = 1 }, { instanceId = 2 }
-	local la = { m_Player = { id = 1 }, _FollowWayPoints = route() }
-	local lb = { m_Player = { id = 2 }, _FollowWayPoints = route() }
-	local ra, rb = { Commands = {} }, { Commands = {} }
-	local st = { Team = 2, Squad = 1 }
-	local ai = setmetatable({}, SquadLeaderAI)
-	assert(ai:_NarrowPassage(st, ra, la, va, Vec3(0, 0, 0), 100) == false, 'first vehicle claims and drives')
-	assert(ai:_NarrowPassage(st, rb, lb, vb, Vec3(0, 0, 5), 100.5) == true, 'second vehicle waits')
-	assert(rb.Held ~= nil and #rb.Held == 4 and commands[#commands].tag == 'wait', 'route parked')
-	-- the first drives past the narrow edge: its points ahead no longer carry it, the claim is released
-	la._FollowWayPoints = { { Position = Vec3(0, 0, 60) } }
-	ai:_NarrowPassage(st, ra, la, va, Vec3(0, 0, 50), 110)
-	assert(ai:_NarrowPassage(st, rb, lb, vb, Vec3(0, 0, 5), 110.5) == false, 'free: the second drives on')
-	assert(rb.Held == nil and commands[#commands].tag == 'ride' and commands[#commands].n == 4, 'parked route resumed')
-	-- a claim nobody refreshes lapses: vehicle 1 approaches again, vehicle 2 holds; 6 s later vehicle 1 may go
-	ai:_NarrowPassage(st, rb, lb, vb, Vec3(0, 0, 8), 119.9) -- vehicle 2 refreshes its claim
-	assert(ai:_NarrowPassage(st, ra, { m_Player = { id = 1 }, _FollowWayPoints = route() }, va, Vec3(0, 0, 0), 120) == true, 'held by 2 now')
-	assert(ai:_NarrowPassage(st, ra, { m_Player = { id = 1 }, _FollowWayPoints = route() }, va, Vec3(0, 0, 0), 126.6) == false, 'stale claim lapses')
-end
-print('PASS: transport names, vehicle route attachment/part/progress/entry/corners, first point on a clear line, wreck costs, narrow passages')
+print('PASS: vehicle route attachment/part/progress/entry/corners, first point on a clear line')

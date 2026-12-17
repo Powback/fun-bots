@@ -76,12 +76,11 @@ local m_NavZones = require('NavZones')
 require('NavRoutes')
 -- The walking mesh as the level is now: connections probed with raycasts, opened and closed as destruction goes.
 require('NavDynamic')
--- Orders from other mods (rm-commander's browser commander) over the RMCommander:* events.
-require('CommanderExecutor')
--- Bot squads led by their squad leaders, and a commander for a team without a human one.
-require('SquadLeaderAI')
-require('CommanderAI')
+-- Commands from other mods (move/hold/release a squad or a bot) over the FunBots:* events (PluginManager).
+require('BotCommands')
+-- Each bot's route and target for another mod's debug view, only while that mod asks (FunBots:DebugMode).
 require('BotDebugPublisher')
+require('BotStatePublisher')
 require('Suppression')
 require('Roadkills')
 require('ClockProbe')

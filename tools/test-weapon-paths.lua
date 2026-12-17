@@ -1,5 +1,5 @@
 -- Deterministic tests for Weapon.unlockPathsOf / Weapon.fromSoldierWeapon: the unlock-asset path(s) a soldier
--- weapon's blueprint name resolves to, for stock weapons and the ones RealityMod's kits hand out. Run with a Lua 5.4
+-- weapon's blueprint name resolves to, for stock weapons, also the ones other mods' kits hand out by blueprint. Run with a Lua 5.4
 -- runner (vu-devenv tools/lua54):
 --   tools/lua54 tools/test-weapon-paths.lua
 local HERE = arg and arg[0] and arg[0]:match('^(.*)/tools/[^/]+$') or '.'
@@ -37,7 +37,7 @@ assert(leaf == 'M4A1' and paths[1] == 'Weapons/M4A1/U_M4A1', list(paths))
 assert(firstKnown('Weapons/M4A1/M4A1') == 'Weapons/M4A1/U_M4A1')
 assert(firstKnown('Weapons/RPG7/RPG7') == nil and Weapon.unlockPathsOf('Weapons/RPG7/RPG7')[1] == 'Weapons/RPG7/U_RPG7', 'RPG7 is listed without a path; its default is U_RPG7')
 
--- RealityMod's AK-74: blueprint Weapons/AK74M/AK74, unlock asset U_AK74M (the folder's name, not the leaf). This is
+-- The AK-74 a mod's kit hands out: blueprint Weapons/AK74M/AK74, unlock asset U_AK74M (the folder's name, not the leaf). This is
 -- the "badly formatted GUID string" of attempt16: U_AK74 does not exist, so the lookup fell through to Guid(path).
 paths, leaf = Weapon.unlockPathsOf('Weapons/AK74M/AK74')
 assert(leaf == 'AK74', leaf)
@@ -63,8 +63,8 @@ assert(Weapon.unlockPathsOf('Weapons/AK74M/U_AK74M')[1] == 'Weapons/AK74M/U_AK74
 assert(#Weapon.unlockPathsOf(nil) == 0 and #Weapon.unlockPathsOf('') == 0)
 assert(Weapon.unlockPathsOf('AK74M')[1] == 'Weapons/AK74M/U_AK74M', 'a bare name is a stock weapon folder')
 
--- every primary RealityMod's kits can hand out (its WeaponNamesToShorthand keys) whose folder fun-bots knows resolves
-local RM_BLUEPRINTS = {
+-- every stock primary blueprint a mod's kits can hand out (a realism mod's list) whose folder fun-bots knows resolves
+local KIT_BLUEPRINTS = {
 	'Weapons/AK74M/AK74', 'Weapons/PP2000/PP2000', 'Weapons/AKS74u/AKS74u', 'Weapons/M1014/M1014',
 	'Weapons/Remington870/Remington870MCS', 'Weapons/M16A4/M16A4', 'Weapons/M249/M249', 'Weapons/M240/M240',
 	'Weapons/M4A1/M4A1', 'Weapons/MP7/MP7', 'Weapons/M9/M9', 'Weapons/MK11/Mk11', 'Weapons/MP443/MP443',
@@ -79,7 +79,7 @@ local RM_BLUEPRINTS = {
 	'Weapons/XP2_ACR/ACR', 'Weapons/XP2_SCAR-L/SCAR-L', 'Weapons/M39EBR/M39EBR',
 }
 local checked, skipped = 0, {}
-for _, name in ipairs(RM_BLUEPRINTS) do
+for _, name in ipairs(KIT_BLUEPRINTS) do
 	local folder = name:match('^(Weapons/[^/]+)/')
 	local folderKnown = false
 	for p in pairs(KNOWN) do if p:sub(1, #folder + 1) == folder .. '/' then folderKnown = true break end end
@@ -106,5 +106,5 @@ local n = #learned
 w, path = Weapon.fromSoldierWeapon('Weapons/Nope/Nope', WeaponTypes.None, exists)
 assert(w == nil and #learned == n and path:find('Weapons/Nope/U_Nope', 1, true), tostring(path))
 
-print(('test-weapon-paths: ok (%d RealityMod blueprints resolve%s)'):format(checked,
+print(('test-weapon-paths: ok (%d kit blueprints resolve%s)'):format(checked,
 	#skipped > 0 and ', skipped (folder not in the weapon list): ' .. list(skipped) or ''))

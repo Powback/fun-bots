@@ -1258,7 +1258,7 @@ function NodeEditor:OnLevelLoaded(p_LevelName, p_GameMode, p_CustomGameMode)
 			s_GameModeToLoad = 'ConquestAssaultSmall0' -- Paths are the same.
 		end
 
-		-- Custom game modes from other mods (RealityMod's AdvanceAndSecureStd, SkirmishStd, ...) have no
+		-- Custom game modes from other mods (AdvanceAndSecureStd, SkirmishStd, ...) have no
 		-- paths of their own. Fall back to the level's conquest paths: they cover the same terrain, so
 		-- the bots can still move around instead of not spawning at all.
 		if not m_NodeCollection:IsMapAvailable(p_LevelName, s_GameModeToLoad) then

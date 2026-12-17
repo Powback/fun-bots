@@ -167,8 +167,8 @@ function NavZones:OnLoadFinished()
 	end
 
 	local s_Exists = SQL:Query("select name from sqlite_master where type='table' and name='" .. s_Table .. "'")
-	-- A mesh made for the game mode actually played (a RealityMod layout baked from the level's geometry,
-	-- tools/navbake in rm-commander) beats the mesh of the vanilla mode whose waypoints are borrowed for it
+	-- A mesh made for the game mode actually played (a custom game mode's layout baked from the level's geometry
+	-- by the offline nav bake) beats the mesh of the vanilla mode whose waypoints are borrowed for it
 	-- (NodeEditor falls back to the level's conquest paths, so GetMapName names that mode).
 	local s_Own = tostring(Globals.LevelName) .. '_' .. tostring(Globals.GameMode):gsub(' ', '_') .. '_navzones'
 	if s_Own ~= s_Table then
@@ -385,7 +385,7 @@ local function _ParseMesh(p_Data)
 	s_Mesh.Grid = _BuildGrid(s_Mesh.Points)
 
 	local s_Edges = p_Data.edges or {}
-	-- Per vehicle class (the bake's vehicle section, rm-commander tools/navbake/ram_classes.py): classes
+	-- Per vehicle class (the bake's vehicle section): classes
 	-- [{bit, name, vehicles}] and edgeMasks {"<0-based edge index>": bits}; an edge without a mask is open to
 	-- every class. A masked edge passes something only some classes break by driving into it (XP1_001: the
 	-- guardrail and razor wire IFVs and tanks break, transports do not), from the level's material grid.
@@ -438,7 +438,7 @@ local function _ParseMesh(p_Data)
 			-- A jump down: one way only.
 			local s_OneWay = tonumber(l_Edge[7]) or 0
 			-- the minimum lateral clearance along the edge (bake rm21+): under NARROW_EDGE one vehicle at a time
-			-- (SquadLeaderAI's narrow-passage claims); the id is the edge's index in the file
+			-- (a plugin's narrow-passage claims); the id is the edge's index in the file
 			local s_Clearance = tonumber(l_Edge[8])
 			-- keyed by the edge's two points, not its index: rm22 appends transport-only one-way copies of edges, and
 			-- a copy and its original are the same lane
@@ -568,7 +568,7 @@ end
 ---@param p_Data table the mesh as in the table (version 2)
 function NavZones:_Build(p_Data)
 	self._Mesh = _ParseMesh(p_Data)
-	-- A baked mesh (rm-commander tools/navbake) says which connections exist only once a destructible obstacle
+	-- A baked mesh (the offline nav bake) says which connections exist only once a destructible obstacle
 	-- is gone ("latent") and which placements carry each connection: NavDynamic switches them at runtime.
 	self._Dynamic = type(p_Data.dynamic) == 'table' and p_Data.dynamic or nil
 	if type(p_Data.vehicle) == 'table' then
@@ -749,12 +749,12 @@ end
 ---@return NavZone|nil
 ---The vehicle mesh (the bake's `vehicle` section), nil without one.
 -- ─── in-engine verification of the baked meshes ─────────────────────────────
--- The meshes come from the offline bake (rm-commander tools/navbake), which must see what the engine sees:
--- the level, RealityMod's built custom level, their collision and the terrain. This VERIFIES that once per
+-- The meshes come from the offline bake, which must see what the engine sees:
+-- the level, a mod's custom level built on it, their collision and the terrain. This VERIFIES that once per
 -- level and changes nothing: every walk and vehicle point is probed for the engine's ground and every vehicle
 -- edge is rayed for static faces; disagreements are logged with their reason and position ('nav verify ...').
 -- A non-empty report means the bake is wrong and is fixed there. Earlier versions moved points and removed
--- edges here; that hid bake defects (a whole RealityMod layout missing from the bake's source) for weeks.
+-- edges here; that hid bake defects (a whole custom layout missing from the bake's source) for weeks.
 local VEHICLE_RAY_HEIGHT = 0.5
 local VEHICLE_RAY_HEIGHTS = { 0.5, 1.5 } -- kerb height and body height (a Humvee is 1.9 m tall)
 local VEHICLE_HALF_WIDTH = 1.2 -- a vehicle's half width: the flank rays

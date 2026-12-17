@@ -37,6 +37,8 @@ local OBSTACLE_TELEPORT_RANGE = 10.0   -- Meters to the target at most for a tel
 local ZONE_SKIP_RANGE = 2.0            -- On the mesh a target counts as passed only this close (UpdateTargetMovement).
 local MESH_RETRY_TIME = 2.0            -- Seconds between tries onto the mesh in sight, off it and off a navigation path.
 local MESH_LEFT_TIME = 15.0            -- Not within this many seconds after the bot left the mesh (on purpose).
+local FOLLOW_LAST_RANGE = 3.0         -- Meters: a follower farther than this from the player's last trail point walks up to it.
+local FOLLOW_CATCHUP_RANGE = 10.0     -- Meters from the followed player beyond which a follower runs crouch/prone trail points.
 -- Obstacles on a path some bots didn't get past (the waypoint skipped or teleported to after all tries): the next bots
 -- stuck there skip the tries (jump, strafe, knife) and go on like that at once (XP4_Parl path 5: debris across it).
 local OBSTACLE_SPOT_KNOWN = 2          -- Bots that needed all tries at a waypoint: it is a known obstacle.
@@ -1302,6 +1304,18 @@ function Bot:UpdateNormalMovement(p_DeltaTime)
 						end
 					elseif s_SpeedInput == 0 then
 						s_Speed = BotMoveSpeeds.SlowCrouch
+						-- No throttle, yet the player moved (a bot leader turning onto its route, a slide, a push):
+						-- its real speed decides, or the followers crawl the whole stretch at 0.8 m/s while it runs
+						-- (measured: two followers fell from 25 to 52 m behind in 10 s on such points).
+						local s_Ok, s_Velocity = pcall(function() return PhysicsEntity(s_TracePlayer.soldier).velocity end)
+						if s_Ok and s_Velocity ~= nil then
+							local s_Horizontal = math.sqrt(s_Velocity.x ^ 2 + s_Velocity.z ^ 2)
+							if s_Horizontal > 4.0 then
+								s_Speed = BotMoveSpeeds.Sprint
+							elseif s_Horizontal > 1.0 then
+								s_Speed = BotMoveSpeeds.Normal
+							end
+						end
 					end
 
 					self._FollowWayPoints[#self._FollowWayPoints + 1] = {
@@ -1326,12 +1340,17 @@ function Bot:UpdateNormalMovement(p_DeltaTime)
 				end
 			end
 			local s_NodeCount = #self._FollowWayPoints
+			local s_OwnPos = self.m_Player.soldier.worldTransform.trans
 			if s_NodeCount > 1 then
 				s_Point = self._FollowWayPoints[1]
 				s_NextPoint = self._FollowWayPoints[2]
 				if s_NodeCount > 2 then
 					s_NextToNextPoint = self._FollowWayPoints[3]
 				end
+			elseif s_NodeCount == 1 and s_OwnPos:Distance(self._FollowWayPoints[1].Position) > FOLLOW_LAST_RANGE then
+				-- The player stands still at its last trail point and the follower is not there yet (it started
+				-- following from a distance, or the player stopped): walk up to it instead of waiting short of it.
+				s_Point = self._FollowWayPoints[1]
 			else
 				-- just wait
 				s_Point = {
@@ -1364,6 +1383,15 @@ function Bot:UpdateNormalMovement(p_DeltaTime)
 				self._CurrentWayPoint = s_Node.PointIndex
 			end
 			return
+		end
+
+		-- A follower that fell behind does not crawl: points the player crouched or went prone on are run while the
+		-- player is more than FOLLOW_CATCHUP_RANGE away (measured: followers 30-45 m behind crawled at 0.7 m/s).
+		if self._FollowTargetPlayer ~= nil and s_Point ~= nil and s_Point.SpeedMode ~= nil
+			and s_Point.SpeedMode ~= BotMoveSpeeds.NoMovement and s_Point.SpeedMode < BotMoveSpeeds.Normal
+			and self._FollowTargetPlayer.soldier ~= nil
+			and self.m_Player.soldier.worldTransform.trans:Distance(self._FollowTargetPlayer.soldier.worldTransform.trans) > FOLLOW_CATCHUP_RANGE then
+			s_Point.SpeedMode = BotMoveSpeeds.Sprint
 		end
 
 		-- Not when walked by the debug-server: it records the way exactly as given.
@@ -1587,24 +1615,21 @@ end
 ---got there. Else defenders by chance on the way to it, unless the enemy is close; at the MCOM they fight where they
 ---are (the one far from their spawn had hardly a defender: they stopped at each attacker on the way).
 ---@return boolean
--- remote commands of a squad's manoeuvre element (SquadLeaderAI's contact drill): the bot keeps moving along its
--- route and fires on the move instead of stopping to fight. Attempt 43: 27 of 37 flanks never left the 'flank'
--- stage, the leads got no closer than 49-88 m to their flank points: they stood and fought wherever they saw
--- an enemy, so the base of fire's suppression covered nobody's movement.
+-- remote commands of a manoeuvre (BotCommands:CommandBot with Manoeuvre, e.g. a squad's flank or assault): the bot
+-- keeps moving along its route and fires on the move instead of stopping to fight. Attempt 43: 27 of 37 flanks never
+-- left the 'flank' stage, the leads got no closer than 49-88 m to their flank points: they stood and fought wherever
+-- they saw an enemy, so the base of fire's suppression covered nobody's movement.
 -- Attempts 45-48: the base of fire's cover was 5-15 m away but reached in 10-40 s, because a bot ordered to cover
--- stopped to fight wherever it saw an enemy. Moving to cover (and a straggler rejoining) is a move under fire too.
-local MANOEUVRE_COMMANDS = { ['sl:flank'] = true, ['sl:assault'] = true, ['sl:moveup'] = true, ['sl:cover'] = true, ['sl:catchup'] = true }
+-- stopped to fight wherever it saw an enemy. Moving to cover (and a straggler rejoining) is a move under fire too;
+-- those go on even when pinned (MovePinned): they are the answer to being pinned.
 local MANOEUVRE_CLOSE = 8.0 -- metres: closer than this the bot stops and fights
-
--- moving to cover and rejoining go on even when pinned: they are the answer to being pinned
-local PINNED_MAY_MOVE = { ['sl:cover'] = true, ['sl:catchup'] = true }
 
 function Bot:ShouldPushWhileShooting()
 	local s_Walk = self._RemoteWalk
-	if self.m_Pinned and s_Walk ~= nil and MANOEUVRE_COMMANDS[s_Walk.CommandId] and not PINNED_MAY_MOVE[s_Walk.CommandId] then
+	if self.m_Pinned and s_Walk ~= nil and s_Walk.Manoeuvre and not s_Walk.MovePinned then
 		return false -- pinned (Suppression.lua): stays where it is and fights
 	end
-	if s_Walk ~= nil and MANOEUVRE_COMMANDS[s_Walk.CommandId] and self.m_Player.soldier ~= nil and not self.m_KnifeMode
+	if s_Walk ~= nil and s_Walk.Manoeuvre and self.m_Player.soldier ~= nil and not self.m_KnifeMode
 		and #(self._FollowWayPoints or {}) > 0 then
 		local s_Weapon = self.m_ActiveWeapon
 		if s_Weapon ~= nil and s_Weapon.type ~= WeaponTypes.Sniper and s_Weapon.type ~= WeaponTypes.MissileAir

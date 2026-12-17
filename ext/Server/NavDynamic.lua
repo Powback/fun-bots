@@ -11,7 +11,7 @@ local m_Utilities = require('__shared/Utilities')
 
 -- The walking mesh follows the level as it is now, not as it was baked: destruction opens walls and drops
 -- rubble, and no server event says so. So connections are PROBED with server raycasts at chest height:
---   * a connection a bot got stuck on (CommanderExecutor, Bot:_ZoneGiveUpConnection through BlockEdge) is
+--   * a connection a bot got stuck on (BotCommands, Bot:_ZoneGiveUpConnection through BlockEdge) is
 --     probed at once: blocked by geometry -> removed for everyone (BlockEdge until it is), clear -> the penalty
 --     stays (crowding, a ledge), and it is probed again later
 --   * removed connections are probed again every RECHECK seconds: clear again -> restored (Unblock)
@@ -239,7 +239,7 @@ function NavDynamic:OnEngineUpdate(p_DeltaTime)
 	end
 end
 
----For the status line of the commander bridge.
+---A status line (for another mod's status view).
 function NavDynamic:Summary()
 	return string.format('%d latent, %d opened, %d blocked, %d restored', #self.m_Latent, self.m_Opened, self.m_Confirmed, self.m_Restored)
 end

@@ -609,7 +609,7 @@ function WeaponList:getWeapon(p_Name, p_Quiet)
 	elseif #s_AllPossibleWeapons > 0 then
 		return s_AllPossibleWeapons[MathUtils:GetRandomInt(1, #s_AllPossibleWeapons)]
 	else
-		-- quiet for callers with a fallback of their own (the RealityMod loadout read learns the weapon from its asset)
+		-- quiet for callers with a fallback of their own (the loadout read of another mod's kit learns the weapon from its asset)
 		if not p_Quiet then m_Logger:Warning('Weapon not found: ' .. tostring(p_Name)) end
 		return nil
 	end

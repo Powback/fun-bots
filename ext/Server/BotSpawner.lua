@@ -584,8 +584,8 @@ function BotSpawner:UpdateBotAmountAndTeam()
 	-- player isn't there, so it takes no place of a bot (the other team had one bot more in all tests).
 	-- Not on TDM: creating a bot-player (PlayerManager:CreatePlayer) on a TDM-server without a real player crashes it
 	-- (debug command "tdm_bots" to try anyway).
-	-- Registry.BOT_SPAWN.BOTS_WITHOUT_PLAYERS does the same for bots-only matches (the commander), without the debug-bridge
-	-- and its HTTP traffic (its retries against a dead URL share VU's HTTP worker threads with the commander bridge,
+	-- Registry.BOT_SPAWN.BOTS_WITHOUT_PLAYERS does the same for bots-only matches, without the debug-bridge
+	-- and its HTTP traffic (its retries against a dead URL share VU's HTTP worker threads with other mods' HTTP,
 	-- and that pool has crashed the server under load).
 	if s_PlayerCount == 0 and (Registry.BOT_SPAWN.BOTS_WITHOUT_PLAYERS or m_DebugBridge:IsEnabled())
 		and (not Globals.IsTdm or m_DebugBridge.m_TdmBots) then
@@ -1028,20 +1028,33 @@ function BotSpawner:UpdateGmWeapon(p_Bot)
 	end
 end
 
----The weapons the soldier really carries, read back after a spawn that fun-bots did not equip (RealityMod's
----kits: a LightAntiTank carries its RPG-7 in slot 2, the pistol slot). Each soldier weapon's asset name
----(.../U_RPG7) is looked up in the weapon list; rockets and missiles become the primary gadget with the slot
----they sit in, so UpdateWeaponSelection selects that slot instead of fun-bots' fixed one.
+-- Asset names (the leaf of a soldier weapon's name, without U_) that fun-bots' weapon list knows under another
+-- name. Empty in stock BF3; a mod with its own kits adds its names (PluginManager: FunBots:WeaponAliases).
+---@type table<string, string>
+local m_ReadWeaponAliases = {}
+
+---Add names to the aliases ReadWeaponsFromSoldier looks up: asset leaf -> fun-bots weapon name.
+---@param p_Aliases table<string, string>
+function BotSpawner:AddWeaponAliases(p_Aliases)
+	for l_Asset, l_Name in pairs(p_Aliases or {}) do
+		if type(l_Asset) == 'string' and type(l_Name) == 'string' then
+			m_ReadWeaponAliases[l_Asset] = l_Name
+		end
+	end
+end
+
+---The weapons the soldier really carries, read back after a spawn that fun-bots did not equip (another mod's
+---kits: a launcher can sit in slot 2, the pistol slot). Each soldier weapon's asset name (.../U_RPG7) is looked
+---up in the weapon list; rockets and missiles become the primary gadget with the slot they sit in, so
+---UpdateWeaponSelection selects that slot instead of fun-bots' fixed one.
 ---@param p_Bot Bot
 ---@return string summary
-local READ_WEAPON_ALIASES = { MedicBag = 'Medkit', Defibrillator = 'Defib', AmmoBag = 'Ammobag', RepairTool = 'Repairtool' }
-
 function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 	local s_Soldier = p_Bot.m_Player and p_Bot.m_Player.soldier
 	if s_Soldier == nil or s_Soldier.weaponsComponent == nil then return 'no soldier' end
 	local s_Found = {}
 	-- Only what the soldier really carries counts: the gadgets fun-bots' own kit gave the bot (_SetBotWeapons) would
-	-- otherwise outlive a RealityMod kit without a launcher, and CheckForVehicleAttack would send it to a slot that
+	-- otherwise outlive another mod's kit without a launcher, and CheckForVehicleAttack would send it to a slot that
 	-- holds a repair tool, or nothing.
 	p_Bot.m_PrimaryGadget, p_Bot.m_SecondaryGadget = nil, nil
 	p_Bot.m_PrimaryGadgetSlot, p_Bot.m_SecondaryGadgetSlot = nil, nil
@@ -1053,8 +1066,8 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 		if s_Ok and s_Weapon ~= nil and s_Weapon.name ~= nil and s_Weapon.name ~= '' then
 			local s_Parts = s_Weapon.name:split('/')
 			local s_Name = s_Parts[#s_Parts]:gsub('^U_', '')
-			-- RealityMod's asset names for the gadgets fun-bots lists under other names
-			s_Name = READ_WEAPON_ALIASES[s_Name] or s_Name
+			-- asset names for the gadgets fun-bots lists under other names
+			s_Name = m_ReadWeaponAliases[s_Name] or s_Name
 			local s_Entry = m_WeaponList:getWeapon(s_Name, true)
 			if s_Entry ~= nil then
 				local s_Type = s_Entry.type
@@ -1075,7 +1088,7 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 				end
 				s_Found[#s_Found + 1] = l_Slot .. ':' .. s_Name
 			elseif l_Slot == 1 then
-				-- a primary the weapon list does not know (RealityMod's AK-74, PP-19, ...): learn it from its unlock
+				-- a primary the weapon list does not know (a mod kit's AK-74, PP-19, ...): learn it from its unlock
 				-- asset, as the gun-master path does, so the bot shoots it with its real stats. The asset's name is
 				-- not always U_<blueprint leaf> (Weapons/AK74M/AK74 -> U_AK74M): Weapon.fromSoldierWeapon tries the
 				-- candidates; the one that resolved is logged with the loadout (once per distinct loadout).
@@ -1628,8 +1641,8 @@ function BotSpawner:_SpawnSingleWayBot(p_Player, p_UseRandomWay, p_ActiveWayInde
 
 	if s_Name ~= nil or s_IsRespawn then
 		---@cast s_Name -nil
-		-- Plugin hook: another mod spawns the soldier (RealityMod, through rm-commander's executor). fun-bots
-		-- creates the bot as usual, asks for the spawn, and adopts the soldier once it exists
+		-- Plugin hook: another mod spawns the soldier (its own spawn flow, kits and spawn points; PluginManager:
+		-- FunBots:SpawnExternally). fun-bots creates the bot as usual, asks for the spawn, and adopts the soldier once it exists
 		-- (_BotsWithoutPath + m_ExternalSpawn, see _AdoptExternalSoldier).
 		if m_PluginManager:CallHook("BotSpawner:SpawnExternally", s_TeamId, s_SquadId) then
 			local s_Bot = self:GetBot(p_ExistingBot, s_Name, s_TeamId, s_SquadId)
