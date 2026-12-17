@@ -21,7 +21,8 @@ PluginManager = class('PluginManager')
 --      FunBots:BotDebug           (rows)                      BotDebugPublisher, while DebugMode is on
 --
 --    mod -> fun-bots
---      FunBots:Command            (command)                   move/hold/release a squad or bot (BotCommands)
+--      FunBots:Command            (command)                   move/hold/release/follow a squad or bot (BotCommands;
+--                                                             the command table and its options are listed there)
 --      FunBots:CommandCancel      (id)
 --      FunBots:SpawnExternally    (owner, seconds)            for that long, new bot soldiers come from the mod:
 --                                                             fun-bots creates the bot, sends SpawnRequested and
