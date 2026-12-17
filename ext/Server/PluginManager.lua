@@ -19,6 +19,10 @@ PluginManager = class('PluginManager')
 --      FunBots:SpawnRequested     (playerId, teamId, squadId) spawn this bot's soldier (while SpawnExternally holds)
 --      FunBots:BotLoadout         (playerId, summary)         the weapons read back from that soldier
 --      FunBots:BotDebug           (rows)                      BotDebugPublisher, while DebugMode is on
+--      FunBots:BotState           (rows)                      BotStatePublisher, while BotStateMode is on: per bot
+--                                                             its state, how it moves (follow/command/path/vehicle),
+--                                                             whom it follows, way-points left, speed mode, speed,
+--                                                             shoot target, stuck time (the fields are listed there)
 --
 --    mod -> fun-bots
 --      FunBots:Command            (command)                   move/hold/release/follow a squad or bot (BotCommands;
@@ -32,6 +36,8 @@ PluginManager = class('PluginManager')
 --                                                             reads the real weapons back (launcher slot, gadgets)
 --      FunBots:WeaponAliases      (table)                     asset leaf -> fun-bots weapon name, for that read
 --      FunBots:DebugMode          (routes, targets)           BotDebugPublisher on/off (renew every few seconds)
+--      FunBots:BotStateMode       (seconds)                   BotState samples every that many s (0: off; renew
+--                                                             within 30 s)
 
 ---@type Logger
 local m_Logger = Logger("PluginManager", true)
