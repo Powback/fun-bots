@@ -80,6 +80,7 @@ require('NavDynamic')
 require('BotCommands')
 -- Each bot's route and target for another mod's debug view, only while that mod asks (FunBots:DebugMode).
 require('BotDebugPublisher')
+require('BotStatePublisher')
 require('Suppression')
 require('Roadkills')
 require('ClockProbe')

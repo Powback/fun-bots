@@ -8,8 +8,14 @@ BotCommands = class('BotCommands')
 --
 --   in   Events:Dispatch('FunBots:Command', command)
 --          command = { id, team, targetKind = 'squad'|'unit', targetId = squadId|playerId,
---                      kind = 'move'|'attack'|'defend'|'regroup'|'hold'|'release', x, y, z }
+--                      kind = 'move'|'attack'|'defend'|'regroup'|'hold'|'release'|'follow', x, y, z,
+--                      leader, direct, quiet }
 --          id: a number (or a string) the sender picks; y = 0 (or nil): a point clicked on a 2D map
+--          follow: the bots follow the player `leader` (a player id, human or bot) on its trail, as fun-bots' own
+--                  "follow me" does; 'release', 'hold', a cancel or a newer command ends it
+--          direct = true: no nav-mesh route, the bots go straight to the point (a few metres, open ground: a
+--                  formation slot next to a leader); stuck, they are routed over the mesh after all
+--          quiet = true: no log line for the command (a sender that re-issues many small ones)
 --        Events:Dispatch('FunBots:CommandCancel', id)
 --   out  Events:Dispatch('FunBots:CommandStatus', id, 'executing'|'done'|'failed', note)
 --        Events:Dispatch('FunBots:BotCommand', playerId, id)   -- id 0 when the bot is free again
@@ -244,6 +250,7 @@ local function _Command(p_Bot, p_CommandId, p_Points)
 	p_Bot.m_Zone = nil
 	p_Bot.m_Border = nil
 	p_Bot._FollowTargetPlayer = nil -- a member following its squad leader: the command wins
+	p_Bot._CommandFollow = nil
 	p_Bot._RemoteWalk = { CommandId = _CommandId(p_CommandId) }
 	p_Bot._FollowWayPoints = p_Points
 	-- A new route starts with no obstacle history: a retry count or skip left from the last walk made the
@@ -379,6 +386,7 @@ function BotCommands:CommandBot(p_Bot, p_Tag, p_Points, p_Options)
 	p_Bot.m_Zone = nil
 	p_Bot.m_Border = nil
 	p_Bot._FollowTargetPlayer = nil
+	p_Bot._CommandFollow = nil
 	p_Bot._RemoteWalk = {
 		CommandId = 'tag:' .. tostring(p_Tag),
 		Manoeuvre = p_Options ~= nil and p_Options.Manoeuvre == true or nil,
@@ -401,6 +409,14 @@ end
 
 ---Hand the bot back to its normal AI (only if it still carries p_CommandId, or any command when nil).
 local function _Release(p_Bot, p_CommandId)
+	-- a follow command: the bot follows a player instead of walking points (no _RemoteWalk)
+	if p_Bot._CommandFollow ~= nil and (p_CommandId == nil or p_Bot._CommandFollow == _CommandId(p_CommandId)) then
+		p_Bot._CommandFollow = nil
+		p_Bot._FollowTargetPlayer = nil
+		p_Bot._FollowWayPoints = {}
+		if p_Bot.m_Player ~= nil then Events:Dispatch('FunBots:BotCommand', p_Bot.m_Player.id, 0) end
+		return
+	end
 	if p_Bot._RemoteWalk == nil then return end
 	if p_CommandId ~= nil and not _Carries(p_Bot, p_CommandId) then return end
 	BotCommands.ReleaseBot(nil, p_Bot)
@@ -459,6 +475,23 @@ function BotCommands:_Start(p_Command)
 		return _Status(s_Id, 'done', #s_Bots .. ' bots holding')
 	end
 
+	if p_Command.kind == 'follow' then
+		local s_LeaderId = math.tointeger(tonumber(p_Command.leader) or -1) or -1
+		local s_Leader = PlayerManager:GetPlayerById(s_LeaderId)
+		if s_Leader == nil or s_Leader.soldier == nil then return _Status(s_Id, 'failed', 'nobody alive to follow') end
+		local s_Count = 0
+		for _, l_Bot in ipairs(s_Bots) do
+			if l_Bot.m_Player ~= s_Leader then
+				l_Bot._RemoteWalk = nil
+				m_BotManager:SetupBotFollowing(l_Bot, s_Leader, 0)
+				l_Bot._CommandFollow = _CommandId(s_Id)
+				Events:Dispatch('FunBots:BotCommand', l_Bot.m_Player.id, s_Id)
+				s_Count = s_Count + 1
+			end
+		end
+		return _Status(s_Id, 'done', s_Count .. ' bots following ' .. tostring(s_Leader.name))
+	end
+
 	if not POSITIONAL[p_Command.kind] then
 		return _Status(s_Id, 'failed', 'command kind ' .. tostring(p_Command.kind) .. ' is not supported by fun-bots yet')
 	end
@@ -481,14 +514,19 @@ function BotCommands:_Start(p_Command)
 	end
 
 	local s_Now = m_Utilities:GetTime()
-	local s_State = { Id = s_Id, Kind = p_Command.kind, Bots = {}, Started = s_Now }
+	local s_State = { Id = s_Id, Kind = p_Command.kind, Bots = {}, Started = s_Now, Quiet = p_Command.quiet == true }
 	local s_Failures = {}
 	local s_ShortNote = nil
 	for l_Index, l_Bot in ipairs(s_Bots) do
 		local s_Angle = (l_Index - 1) / #s_Bots * 2 * math.pi
 		local s_End = s_Centre
 		if #s_Bots > 1 then s_End = s_Centre + Vec3(math.cos(s_Angle) * SPREAD, 0, math.sin(s_Angle) * SPREAD) end
-		local s_Points, s_Reach, s_Note = _Route(l_Bot, s_End, s_Flat)
+		local s_Points, s_Reach, s_Note
+		if p_Command.direct then
+			s_Points, s_Reach = { { SpeedMode = BotMoveSpeeds.Sprint, Position = s_End } }, s_End
+		else
+			s_Points, s_Reach, s_Note = _Route(l_Bot, s_End, s_Flat)
+		end
 		if s_Points == nil then
 			s_Failures[#s_Failures + 1] = s_Reach -- the reason
 		else
@@ -506,7 +544,7 @@ function BotCommands:_Start(p_Command)
 	local s_Note = #s_State.Bots .. ' bots en route'
 	if s_ShortNote ~= nil then s_Note = s_Note .. ' (' .. s_ShortNote .. ')' end
 	if #s_Failures > 0 then s_Note = s_Note .. ', ' .. #s_Failures .. ' without a route (' .. s_Failures[1] .. ')' end
-	m_Logger:Write('command ' .. tostring(s_Id) .. ' ' .. p_Command.kind .. ': ' .. s_Note)
+	if not p_Command.quiet then m_Logger:Write('command ' .. tostring(s_Id) .. ' ' .. p_Command.kind .. ': ' .. s_Note) end
 	_Status(s_Id, 'executing', s_Note)
 end
 
@@ -599,9 +637,9 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 			elseif s_Soldier == nil or not _Carries(s_Bot, l_Id) then
 				l_Entry.Lost = true -- died (a respawn clears _RemoteWalk) or taken by another command
 				s_Lost = s_Lost + 1
-				m_Logger:Write(string.format('command %s: lost %s (soldier=%s remoteWalk=%s)', tostring(l_Id),
+				if not l_State.Quiet then m_Logger:Write(string.format('command %s: lost %s (soldier=%s remoteWalk=%s)', tostring(l_Id),
 					tostring(s_Bot.m_Player and s_Bot.m_Player.name), tostring(s_Soldier ~= nil),
-					tostring(s_Bot._RemoteWalk and s_Bot._RemoteWalk.CommandId)))
+					tostring(s_Bot._RemoteWalk and s_Bot._RemoteWalk.CommandId))) end
 			elseif l_Entry.Arrived then
 				s_Arrived = s_Arrived + 1
 			else
