@@ -1587,24 +1587,21 @@ end
 ---got there. Else defenders by chance on the way to it, unless the enemy is close; at the MCOM they fight where they
 ---are (the one far from their spawn had hardly a defender: they stopped at each attacker on the way).
 ---@return boolean
--- remote commands of a squad's manoeuvre element (SquadLeaderAI's contact drill): the bot keeps moving along its
--- route and fires on the move instead of stopping to fight. Attempt 43: 27 of 37 flanks never left the 'flank'
--- stage, the leads got no closer than 49-88 m to their flank points: they stood and fought wherever they saw
--- an enemy, so the base of fire's suppression covered nobody's movement.
+-- remote commands of a manoeuvre (BotCommands:CommandBot with Manoeuvre, e.g. a squad's flank or assault): the bot
+-- keeps moving along its route and fires on the move instead of stopping to fight. Attempt 43: 27 of 37 flanks never
+-- left the 'flank' stage, the leads got no closer than 49-88 m to their flank points: they stood and fought wherever
+-- they saw an enemy, so the base of fire's suppression covered nobody's movement.
 -- Attempts 45-48: the base of fire's cover was 5-15 m away but reached in 10-40 s, because a bot ordered to cover
--- stopped to fight wherever it saw an enemy. Moving to cover (and a straggler rejoining) is a move under fire too.
-local MANOEUVRE_COMMANDS = { ['sl:flank'] = true, ['sl:assault'] = true, ['sl:moveup'] = true, ['sl:cover'] = true, ['sl:catchup'] = true }
+-- stopped to fight wherever it saw an enemy. Moving to cover (and a straggler rejoining) is a move under fire too;
+-- those go on even when pinned (MovePinned): they are the answer to being pinned.
 local MANOEUVRE_CLOSE = 8.0 -- metres: closer than this the bot stops and fights
-
--- moving to cover and rejoining go on even when pinned: they are the answer to being pinned
-local PINNED_MAY_MOVE = { ['sl:cover'] = true, ['sl:catchup'] = true }
 
 function Bot:ShouldPushWhileShooting()
 	local s_Walk = self._RemoteWalk
-	if self.m_Pinned and s_Walk ~= nil and MANOEUVRE_COMMANDS[s_Walk.CommandId] and not PINNED_MAY_MOVE[s_Walk.CommandId] then
+	if self.m_Pinned and s_Walk ~= nil and s_Walk.Manoeuvre and not s_Walk.MovePinned then
 		return false -- pinned (Suppression.lua): stays where it is and fights
 	end
-	if s_Walk ~= nil and MANOEUVRE_COMMANDS[s_Walk.CommandId] and self.m_Player.soldier ~= nil and not self.m_KnifeMode
+	if s_Walk ~= nil and s_Walk.Manoeuvre and self.m_Player.soldier ~= nil and not self.m_KnifeMode
 		and #(self._FollowWayPoints or {}) > 0 then
 		local s_Weapon = self.m_ActiveWeapon
 		if s_Weapon ~= nil and s_Weapon.type ~= WeaponTypes.Sniper and s_Weapon.type ~= WeaponTypes.MissileAir

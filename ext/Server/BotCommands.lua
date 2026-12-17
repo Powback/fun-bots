@@ -1,32 +1,31 @@
----@class CommanderExecutor
----@overload fun():CommanderExecutor
-CommanderExecutor = class('CommanderExecutor')
+---@class BotCommands
+---@overload fun():BotCommands
+BotCommands = class('BotCommands')
 
--- Carries out orders that another mod hands to fun-bots: move a squad or a single bot somewhere, hold,
--- let go again. Written for rm-commander (a browser top-down commander synced through SpacetimeDB),
--- but it only speaks a small event protocol, so any mod can drive the bots the same way:
+-- Commands from outside the bots' own AI: move a squad or a single bot somewhere, hold, let go again.
+-- Another VU mod (it has its own Lua state) drives them over events (PluginManager lists the whole cross-mod
+-- API); code inside fun-bots can call RouteBot / RouteVehicle / CommandBot directly.
 --
---   in   Events:Dispatch('RMCommander:Order', order)
---          order = { id, team, targetKind = 'squad'|'unit', targetId = squadId|playerId,
---                    kind = 'move'|'attack'|'defend'|'regroup'|'hold'|'release', x, y, z, targetRef }
---        Events:Dispatch('RMCommander:OrderCancel', id)
---   out  Events:Dispatch('RMCommander:OrderStatus', id, 'executing'|'done'|'failed', note)
---        Events:Dispatch('RMCommander:UnitOrder', playerId, orderId)   -- 0 when the bot is free again
+--   in   Events:Dispatch('FunBots:Command', command)
+--          command = { id, team, targetKind = 'squad'|'unit', targetId = squadId|playerId,
+--                      kind = 'move'|'attack'|'defend'|'regroup'|'hold'|'release', x, y, z }
+--          id: a number (or a string) the sender picks; y = 0 (or nil): a point clicked on a 2D map
+--        Events:Dispatch('FunBots:CommandCancel', id)
+--   out  Events:Dispatch('FunBots:CommandStatus', id, 'executing'|'done'|'failed', note)
+--        Events:Dispatch('FunBots:BotCommand', playerId, id)   -- id 0 when the bot is free again
 --
 -- How a bot is moved: the same remote walk the debug bot-walker uses. A route over the nav-mesh
 -- (NavZones A*) to the point goes into _FollowWayPoints and _RemoteWalk marks the bot as remote-
 -- controlled, which takes it off its path/objective movement and out of the GameDirector's stuck
 -- handling. It keeps shooting on the way. Arrived, the empty way-point list makes it hold the spot
--- until the next order, a cancel or 'release' hands it back to its normal AI. A respawn clears
--- _RemoteWalk (ResetSpawnVars), so a dead bot simply drops out of its order.
+-- until the next command, a cancel or 'release' hands it back to its normal AI. A respawn clears
+-- _RemoteWalk (ResetSpawnVars), so a dead bot simply drops out of its command.
 
 ---@type Logger
-local m_Logger = Logger('CommanderExecutor', true)
+local m_Logger = Logger('BotCommands', true)
 ---@type BotManager
 local m_BotManager = require('BotManager')
 local m_Vehicles = require('Vehicles')
----@type BotSpawner
-local m_BotSpawner = require('BotSpawner')
 ---@type NavZones
 local m_NavZones = require('NavZones')
 ---@type Utilities
@@ -39,106 +38,65 @@ local END_RANGE = 3.0         -- metres: a bot this close to its end point has a
 local SPREAD = 4.0            -- metres between bots around the target point
 local STUCK_TIME = 8.0        -- seconds without 1 m of progress: the connection is given up and the bot rerouted
 local MAX_REROUTES = 3        -- times a bot is routed around a blocked connection before it holds where it got to
-local ORDER_TIMEOUT = 240.0   -- seconds before an order is reported with whatever arrived
+local COMMAND_TIMEOUT = 240.0 -- seconds before a command is reported with whatever arrived
 
 local POSITIONAL = { move = true, attack = true, defend = true, regroup = true }
 
--- Let RealityMod spawn the bots' soldiers when it runs (see CommanderExecutor:__init).
-local SPAWN_THROUGH_REALITYMOD = true
-
-function CommanderExecutor:__init()
-	---@type table<integer, table> orderId -> order state
-	self.m_Orders = {}
+function BotCommands:__init()
+	---@type table<integer|string, table> command id -> command state
+	self.m_Commands = {}
 	self.m_NextUpdate = 0.0
 
-	Events:Subscribe('RMCommander:Order', self, self.OnOrder)
-	Events:Subscribe('RMCommander:OrderCancel', self, self.OnCancel)
+	Events:Subscribe('FunBots:Command', self, self.OnCommand)
+	Events:Subscribe('FunBots:CommandCancel', self, self.OnCancel)
 	Events:Subscribe('Level:Destroy', self, self.OnLevelDestroy)
 
-	-- Spawning through RealityMod: while RM publishes its state (RMCommander:RMState, once a second) its
-	-- CommanderSpawner is there to answer, so bot soldiers come out of RM's own spawn flow (kits, spawn
-	-- points, magazines) instead of fun-bots'. Without RealityMod nothing changes.
-	self.m_RMSeenAt = -1000.0
-	self.m_SpawnFailures = {}
-	Events:Subscribe('RMCommander:RMState', self, function(p_Self) p_Self.m_RMSeenAt = m_Utilities:GetTime() end)
-	Events:Subscribe('RMCommander:SpawnBotResult', self, self.OnSpawnBotResult)
-	m_PluginManager:AddHook('BotSpawner:SpawnExternally', function()
-		return SPAWN_THROUGH_REALITYMOD and m_Utilities:GetTime() - self.m_RMSeenAt < 5.0
-	end, 100)
-
-	m_PluginManager:Register('commander-executor', self)
-end
-
----PluginManager notify from BotSpawner: a bot waits for its soldier.
-function CommanderExecutor:OnBotSpawnRequested(p_Bot)
-	-- the kit is the bot's role in its squad (SquadLeaderAI); RealityMod applies its kit limits to it
-	local s_Kit = g_SquadLeaderAI ~= nil and g_SquadLeaderAI:KitFor(p_Bot) or nil
-	Events:Dispatch('RMCommander:SpawnBot', p_Bot.m_Player.id, s_Kit)
-end
-
-
-function CommanderExecutor:OnSpawnBotResult(p_PlayerId, p_Ok, p_Text)
-	if p_Ok then
-		-- RealityMod equipped the soldier, not fun-bots: read the real weapons (launcher slot, gadgets)
-		local s_Bot = m_BotManager:GetBotById(math.tointeger(tonumber(p_PlayerId) or -1) or -1)
-		if s_Bot ~= nil then
-			local s_ReadOk, s_Summary = pcall(function() return m_BotSpawner:ReadWeaponsFromSoldier(s_Bot) end)
-			if not s_ReadOk then m_Logger:Write('weapons read failed: ' .. tostring(s_Summary))
-			else
-				-- one line per distinct loadout (kits differ), not one per spawn
-				self.m_WeaponsLogged = self.m_WeaponsLogged or {}
-				local s_Kit = (g_CommanderAI ~= nil and g_CommanderAI:Kits()[s_Bot.m_Player.id]) or (g_SquadLeaderAI ~= nil and g_SquadLeaderAI:KitFor(s_Bot)) or '?'
-				local s_Key = tostring(s_Kit) .. ' | ' .. tostring(s_Summary)
-				if not self.m_WeaponsLogged[s_Key] then
-					self.m_WeaponsLogged[s_Key] = true
-					m_Logger:Write('weapons read from a RealityMod soldier (' .. tostring(s_Kit) .. '): ' .. tostring(s_Summary))
-				end
-			end
-		end
-		return
-	end
-	-- one log line per distinct refusal reason, not one per bot per retry
-	if self.m_SpawnFailures[p_Text] then return end
-	self.m_SpawnFailures[p_Text] = true
-	m_Logger:Write('RealityMod refused a bot spawn: ' .. tostring(p_Text))
+	-- an in-process plugin of its own: OnBotManagerPreUpdate runs in the bots' update pass
+	m_PluginManager:Register('bot-commands', self)
 end
 
 -- ─── Helpers ────────────────────────────────────────────────────────────────
 
-local function _Status(p_Id, p_Status, p_Note)
-	Events:Dispatch('RMCommander:OrderStatus', p_Id, p_Status, p_Note or '')
-end
-
----Order ids cross the mod boundary as numbers that may arrive as floats (15.0): as a table key Lua turns
----15.0 into 15, in a string it stays "15.0". Normalise once, everywhere, or a bot tagged "rmc15.0" never
----matches its own order 15 again.
+---Command ids cross the mod boundary as numbers that may arrive as floats (15.0): as a table key Lua turns
+---15.0 into 15, in a string it stays "15.0". Normalise once, everywhere, or a bot tagged "cmd15.0" never
+---matches its own command 15 again. A string id stays as it is.
 local function _Id(p_Id)
 	local s_Number = tonumber(p_Id)
-	if s_Number == nil then return nil end
+	if s_Number == nil then
+		if type(p_Id) == 'string' and p_Id ~= '' then return p_Id end
+		return nil
+	end
 	return math.tointeger(s_Number) or math.floor(s_Number)
 end
 
-local function _CommandId(p_OrderId)
-	return 'rmc' .. string.format('%d', _Id(p_OrderId))
+local function _Status(p_Id, p_Status, p_Note)
+	Events:Dispatch('FunBots:CommandStatus', p_Id, p_Status, p_Note or '')
 end
 
----Live bots an order is for, and how many bots it named before filtering out the dead.
+---The tag a bot carries while it runs a command (_RemoteWalk.CommandId; the debug rows show it).
+local function _CommandId(p_CommandId)
+	local s_Id = _Id(p_CommandId)
+	if type(s_Id) == 'string' then return 'cmd' .. s_Id end
+	return 'cmd' .. string.format('%d', s_Id or 0)
+end
+
+---Live bots a command is for, and how many bots it named before filtering out the dead.
 ---@return Bot[], integer
-local function _BotsFor(p_Order)
+local function _BotsFor(p_Command)
 	local s_Bots = {}
-	if p_Order.targetKind == 'unit' then
-		local s_Bot = m_BotManager:GetBotById(p_Order.targetId)
+	if p_Command.targetKind == 'unit' then
+		local s_Bot = m_BotManager:GetBotById(p_Command.targetId)
 		if s_Bot ~= nil then s_Bots[1] = s_Bot end
 	else
-		for _, l_Bot in ipairs(m_BotManager:GetBots(p_Order.team)) do
-			if l_Bot.m_Player ~= nil and l_Bot.m_Player.squadId == p_Order.targetId then
+		for _, l_Bot in ipairs(m_BotManager:GetBots(p_Command.team)) do
+			if l_Bot.m_Player ~= nil and l_Bot.m_Player.squadId == p_Command.targetId then
 				s_Bots[#s_Bots + 1] = l_Bot
 			end
 		end
 	end
 	local s_Live = {}
 	for _, l_Bot in ipairs(s_Bots) do
-		if l_Bot.m_Player ~= nil and l_Bot.m_Player.teamId == p_Order.team and l_Bot.m_Player.soldier ~= nil
+		if l_Bot.m_Player ~= nil and l_Bot.m_Player.teamId == p_Command.team and l_Bot.m_Player.soldier ~= nil
 			and not l_Bot:IsInactive() then
 			s_Live[#s_Live + 1] = l_Bot
 		end
@@ -280,13 +238,13 @@ local function _Route(p_Bot, p_End, p_Flat)
 end
 
 ---Take the bot off its own movement and onto p_Points (empty = hold where it is).
-local function _Command(p_Bot, p_OrderId, p_Points)
+local function _Command(p_Bot, p_CommandId, p_Points)
 	p_Bot._TargetPoint = nil
 	p_Bot._NextTargetPoint = nil
 	p_Bot.m_Zone = nil
 	p_Bot.m_Border = nil
-	p_Bot._FollowTargetPlayer = nil -- a member following its squad leader: the order wins
-	p_Bot._RemoteWalk = { CommandId = _CommandId(p_OrderId) }
+	p_Bot._FollowTargetPlayer = nil -- a member following its squad leader: the command wins
+	p_Bot._RemoteWalk = { CommandId = _CommandId(p_CommandId) }
 	p_Bot._FollowWayPoints = p_Points
 	-- A new route starts with no obstacle history: a retry count or skip left from the last walk made the
 	-- movement code skip the first points of this one.
@@ -294,15 +252,15 @@ local function _Command(p_Bot, p_OrderId, p_Points)
 	p_Bot._StuckTimer = 0.0
 	p_Bot._LastWayDistance = 1000.0
 	if p_Bot._ResetObstacleSequence ~= nil then p_Bot:_ResetObstacleSequence() end
-	Events:Dispatch('RMCommander:UnitOrder', p_Bot.m_Player.id, p_OrderId)
+	Events:Dispatch('FunBots:BotCommand', p_Bot.m_Player.id, p_CommandId)
 end
 
-local function _Carries(p_Bot, p_OrderId)
-	return p_Bot._RemoteWalk ~= nil and p_Bot._RemoteWalk.CommandId == _CommandId(p_OrderId)
+local function _Carries(p_Bot, p_CommandId)
+	return p_Bot._RemoteWalk ~= nil and p_Bot._RemoteWalk.CommandId == _CommandId(p_CommandId)
 end
 
----A route for one bot to a position, for the squad leader AI. nil + reason without one.
-function CommanderExecutor:RouteBot(p_Bot, p_End)
+---A route for one bot to a position (way-points for CommandBot), the end it reaches and a note. nil + reason without one.
+function BotCommands:RouteBot(p_Bot, p_End)
 	if p_Bot.m_Player == nil or p_Bot.m_Player.soldier == nil then return nil, 'dead' end
 	local s_Ok, s_Points, s_Reach, s_Note = pcall(_Route, p_Bot, p_End)
 	if not s_Ok then return nil, tostring(s_Points) end
@@ -319,7 +277,7 @@ local VEHICLE_PROGRESS = 70.0 -- metres closer to the objective a ride must get,
 ---closest to p_End inside the part the vehicle can reach: points, the point actually reached, and a note.
 ---nil + reason without one. The way-points start with the mesh entry point (the route's corners do not include
 ---it) and keep every baked corner.
-function CommanderExecutor:RouteVehicle(p_Bot, p_End)
+function BotCommands:RouteVehicle(p_Bot, p_End)
 	local s_Mesh = m_NavZones:GetVehicleMesh()
 	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no vehicle mesh on this level' end
 	local s_Player = p_Bot.m_Player
@@ -392,8 +350,9 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
 			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
 	end
-	-- round transports other squads left stuck (SquadLeaderAI's wrecks)
-	local s_Danger = g_SquadLeaderAI ~= nil and g_SquadLeaderAI.WreckDanger ~= nil and g_SquadLeaderAI:WreckDanger(s_Mesh) or nil
+	-- Plugin hook: extra costs per mesh point (e.g. round vehicles left stuck on a road), nil for none.
+	-- Hook receives (vehicleMesh) and returns a point index -> cost table.
+	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh)
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class)
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
@@ -408,127 +367,121 @@ function CommanderExecutor:RouteVehicle(p_Bot, p_End)
 end
 
 ---Walk one bot along points (empty = hold), tagged so the bot's own movement stays off (RemoteWalk).
-function CommanderExecutor:CommandBot(p_Bot, p_Tag, p_Points)
+---p_Options (optional): Manoeuvre = true: the bot keeps moving and fires on the move instead of stopping to fight
+---(a move under fire); MovePinned = true: it moves on even while pinned by suppression (going to cover).
+---@param p_Bot Bot
+---@param p_Tag string
+---@param p_Points table[] way-points ({ Position = Vec3, SpeedMode = BotMoveSpeeds, ... }), RouteBot's
+---@param p_Options? { Manoeuvre: boolean?, MovePinned: boolean? }
+function BotCommands:CommandBot(p_Bot, p_Tag, p_Points, p_Options)
 	p_Bot._TargetPoint = nil
 	p_Bot._NextTargetPoint = nil
 	p_Bot.m_Zone = nil
 	p_Bot.m_Border = nil
 	p_Bot._FollowTargetPlayer = nil
-	p_Bot._RemoteWalk = { CommandId = 'sl:' .. tostring(p_Tag) }
+	p_Bot._RemoteWalk = {
+		CommandId = 'tag:' .. tostring(p_Tag),
+		Manoeuvre = p_Options ~= nil and p_Options.Manoeuvre == true or nil,
+		MovePinned = p_Options ~= nil and p_Options.MovePinned == true or nil,
+	}
 	p_Bot._FollowWayPoints = p_Points
 end
 
----Hand the bot back to its normal AI (only if it still carries p_OrderId, or any order when nil).
-local function _Release(p_Bot, p_OrderId)
+---Hand a bot CommandBot walked back to its normal AI.
+---@param p_Bot Bot
+function BotCommands:ReleaseBot(p_Bot)
 	if p_Bot._RemoteWalk == nil then return end
-	if p_OrderId ~= nil and not _Carries(p_Bot, p_OrderId) then return end
 	p_Bot._RemoteWalk = nil
 	p_Bot._FollowWayPoints = {}
 	local s_Soldier = p_Bot.m_Player and p_Bot.m_Player.soldier
 	if s_Soldier ~= nil then
 		pcall(p_Bot.TryEnterZoneAt, p_Bot, s_Soldier.worldTransform.trans)
 	end
-	if p_Bot.m_Player ~= nil then Events:Dispatch('RMCommander:UnitOrder', p_Bot.m_Player.id, 0) end
 end
 
--- ─── Orders ─────────────────────────────────────────────────────────────────
+---Hand the bot back to its normal AI (only if it still carries p_CommandId, or any command when nil).
+local function _Release(p_Bot, p_CommandId)
+	if p_Bot._RemoteWalk == nil then return end
+	if p_CommandId ~= nil and not _Carries(p_Bot, p_CommandId) then return end
+	BotCommands.ReleaseBot(nil, p_Bot)
+	if p_Bot.m_Player ~= nil then Events:Dispatch('FunBots:BotCommand', p_Bot.m_Player.id, 0) end
+end
 
----Orders arrive from the bridge's Engine:Update; they are started in the bots' own update pass, where the
+-- ─── Commands ───────────────────────────────────────────────────────────────
+
+---Commands may arrive from another mod's Engine:Update; they are started in the bots' own update pass, where the
 ---ground raycast of a route is safe (from Engine:Update the server deadlocked).
-function CommanderExecutor:OnOrder(p_Order)
+function BotCommands:OnCommand(p_Command)
 	self.m_Pending = self.m_Pending or {}
-	self.m_Pending[#self.m_Pending + 1] = p_Order
+	self.m_Pending[#self.m_Pending + 1] = p_Command
 end
 
-function CommanderExecutor:_StartPending()
+function BotCommands:_StartPending()
 	local s_Pending = self.m_Pending
 	if s_Pending == nil or #s_Pending == 0 then return end
 	self.m_Pending = {}
-	for _, l_Order in ipairs(s_Pending) do
-		local s_Ok, s_Error = pcall(self._Start, self, l_Order)
+	for _, l_Command in ipairs(s_Pending) do
+		local s_Ok, s_Error = pcall(self._Start, self, l_Command)
 		if not s_Ok then
-			m_Logger:Error('order ' .. tostring(l_Order and l_Order.id) .. ': ' .. tostring(s_Error))
-			_Status(l_Order and _Id(l_Order.id), 'failed', 'executor error: ' .. tostring(s_Error))
+			m_Logger:Error('command ' .. tostring(l_Command and l_Command.id) .. ': ' .. tostring(s_Error))
+			_Status(l_Command and _Id(l_Command.id), 'failed', 'fun-bots error: ' .. tostring(s_Error))
 		end
 	end
 end
 
-function CommanderExecutor:_Start(p_Order)
-	local s_Id = _Id(p_Order.id)
-	-- An automatic order (CommanderAI, through the database): the squad leader AI already has the objective;
-	-- it reports the status under this id. Cancel and release still go through the executor below.
-	if p_Order.auto and p_Order.targetKind == 'squad' and g_SquadLeaderAI ~= nil and p_Order.kind ~= 'release' then
-		local s_Objective = g_SquadLeaderAI:GetObjective(p_Order.team, p_Order.targetId)
-		if s_Objective == nil then
-			m_Logger:Write(string.format('order %s: auto, but the squad leader AI has no objective for %s/%s',
-				tostring(s_Id), tostring(p_Order.team), tostring(p_Order.targetId)))
-		end
-		if s_Objective ~= nil then
-			s_Objective.orderId = s_Id
-			g_SquadLeaderAI:SetObjective(p_Order.team, p_Order.targetId, s_Objective)
-			return _Status(s_Id, 'executing', 'squad leader has it')
-		end
-	end
-	-- a human's order: the squad leader AI lets go of that squad (a bot's squad for a single-bot order)
-	if not p_Order.auto and g_SquadLeaderAI ~= nil then
-		local s_Squad = p_Order.targetId
-		if p_Order.targetKind == 'unit' then
-			local s_Bot = m_BotManager:GetBotById(p_Order.targetId)
-			s_Squad = s_Bot and s_Bot.m_Player and s_Bot.m_Player.squadId or nil
-		end
-		if s_Squad ~= nil then g_SquadLeaderAI:Release(p_Order.team, s_Squad) end
-	end
-	local s_Bots, s_Total = _BotsFor(p_Order)
+function BotCommands:_Start(p_Command)
+	local s_Id = _Id(p_Command.id)
+	local s_Bots, s_Total = _BotsFor(p_Command)
 	if #s_Bots == 0 then
 		local s_Why = 'all of its bots are dead'
 		if s_Total == 0 then
-			s_Why = p_Order.targetKind == 'unit' and 'that unit is not a bot' or 'no bots in that squad'
+			s_Why = p_Command.targetKind == 'unit' and 'that unit is not a bot' or 'no bots in that squad'
 		end
 		return _Status(s_Id, 'failed', s_Why)
 	end
 
-	-- a bot carries one order: take these bots out of whatever order they had
+	-- a bot carries one command: take these bots out of whatever command they had
 	local s_Taken = {}
 	for _, l_Bot in ipairs(s_Bots) do s_Taken[l_Bot] = true end
-	for _, l_State in pairs(self.m_Orders) do
+	for _, l_State in pairs(self.m_Commands) do
 		for l_Index = #l_State.Bots, 1, -1 do
 			if s_Taken[l_State.Bots[l_Index].Bot] then table.remove(l_State.Bots, l_Index) end
 		end
 	end
 
-	if p_Order.kind == 'release' then
+	if p_Command.kind == 'release' then
 		for _, l_Bot in ipairs(s_Bots) do _Release(l_Bot, nil) end
 		return _Status(s_Id, 'done', #s_Bots .. ' bots back on their own')
 	end
 
-	if p_Order.kind == 'hold' then
+	if p_Command.kind == 'hold' then
 		for _, l_Bot in ipairs(s_Bots) do _Command(l_Bot, s_Id, {}) end
 		return _Status(s_Id, 'done', #s_Bots .. ' bots holding')
 	end
 
-	if not POSITIONAL[p_Order.kind] then
-		return _Status(s_Id, 'failed', 'order kind ' .. tostring(p_Order.kind) .. ' is not supported by fun-bots yet')
+	if not POSITIONAL[p_Command.kind] then
+		return _Status(s_Id, 'failed', 'command kind ' .. tostring(p_Command.kind) .. ' is not supported by fun-bots yet')
 	end
 
-	-- where to: regroup on the squad leader (any player, human or bot), everything else on the order point
+	-- where to: regroup on the squad leader (any player, human or bot), everything else on the command's point
 	local s_Centre = nil
 	-- A point clicked on the 2D map has no height (0): _Ground supplies one, and routing ignores it.
 	local s_Flat = false
-	if p_Order.kind == 'regroup' then
-		for _, l_Player in ipairs(PlayerManager:GetPlayersBySquad(p_Order.team, s_Bots[1].m_Player.squadId)) do
+	if p_Command.kind == 'regroup' then
+		for _, l_Player in ipairs(PlayerManager:GetPlayersBySquad(p_Command.team, s_Bots[1].m_Player.squadId)) do
 			if l_Player.isSquadLeader and l_Player.soldier ~= nil then
 				s_Centre = l_Player.soldier.worldTransform.trans:Clone()
 			end
 		end
 		if s_Centre == nil then s_Centre = s_Bots[1].m_Player.soldier.worldTransform.trans:Clone() end
 	else
-		s_Flat = p_Order.y == nil or p_Order.y == 0
-		s_Centre = _Ground(p_Order.x, p_Order.y, p_Order.z)
+		s_Flat = p_Command.y == nil or p_Command.y == 0
+		s_Centre = _Ground(p_Command.x, p_Command.y, p_Command.z)
 		if s_Centre == nil then return _Status(s_Id, 'failed', 'no ground at that point') end
 	end
 
 	local s_Now = m_Utilities:GetTime()
-	local s_State = { Id = s_Id, Kind = p_Order.kind, Bots = {}, Started = s_Now }
+	local s_State = { Id = s_Id, Kind = p_Command.kind, Bots = {}, Started = s_Now }
 	local s_Failures = {}
 	local s_ShortNote = nil
 	for l_Index, l_Bot in ipairs(s_Bots) do
@@ -549,23 +502,24 @@ function CommanderExecutor:_Start(p_Order)
 	if #s_State.Bots == 0 then
 		return _Status(s_Id, 'failed', s_Failures[1] or 'no route')
 	end
-	self.m_Orders[s_Id] = s_State
+	self.m_Commands[s_Id] = s_State
 	local s_Note = #s_State.Bots .. ' bots en route'
 	if s_ShortNote ~= nil then s_Note = s_Note .. ' (' .. s_ShortNote .. ')' end
 	if #s_Failures > 0 then s_Note = s_Note .. ', ' .. #s_Failures .. ' without a route (' .. s_Failures[1] .. ')' end
-	m_Logger:Write('order ' .. tostring(s_Id) .. ' ' .. p_Order.kind .. ': ' .. s_Note)
+	m_Logger:Write('command ' .. tostring(s_Id) .. ' ' .. p_Command.kind .. ': ' .. s_Note)
 	_Status(s_Id, 'executing', s_Note)
 end
 
-function CommanderExecutor:OnCancel(p_Id)
+function BotCommands:OnCancel(p_Id)
 	p_Id = _Id(p_Id)
+	if p_Id == nil then return end -- never "any command": that would free every commanded bot
 	-- free every bot still carrying it, including ones from a finished move that now hold
 	for _, l_Bot in ipairs(m_BotManager:GetBots()) do _Release(l_Bot, p_Id) end
-	self.m_Orders[p_Id] = nil
+	self.m_Commands[p_Id] = nil
 end
 
-function CommanderExecutor:OnLevelDestroy()
-	self.m_Orders = {}
+function BotCommands:OnLevelDestroy()
+	self.m_Commands = {}
 end
 
 -- ─── Progress (PluginManager notify, every bot-manager update) ─────────────
@@ -575,7 +529,7 @@ end
 ---launcher range (Config.MaxShootDistanceRocket). Attempt 37 ran 88 minutes with 0 AT shots; this says whether
 ---the two ever meet, before anything about aiming or firing is changed.
 local AT_CENSUS_EVERY = 30.0
-function CommanderExecutor:_AtCensus()
+function BotCommands:_AtCensus()
 	local s_Range = Config.MaxShootDistanceRocket or 150
 	for _, l_Team in ipairs({ TeamId.Team1, TeamId.Team2 }) do
 		local s_Launchers = {}
@@ -615,7 +569,7 @@ function CommanderExecutor:_AtCensus()
 	end
 end
 
-function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
+function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 	-- the live engine's verdict on the vehicle mesh, a few hundred rays per pass until it is done
 	if not self.m_VehicleCheckFailed then
 		local s_Ok, s_Error = pcall(function() return m_NavZones:VehicleCheckStep() end)
@@ -633,7 +587,7 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 	if s_Now < self.m_NextUpdate then return end
 	self.m_NextUpdate = s_Now + UPDATE_INTERVAL
 
-	for l_Id, l_State in pairs(self.m_Orders) do
+	for l_Id, l_State in pairs(self.m_Commands) do
 		local s_Walking, s_Arrived, s_Lost, s_Stuck = 0, 0, 0, 0
 		for _, l_Entry in ipairs(l_State.Bots) do
 			local s_Bot = l_Entry.Bot
@@ -643,9 +597,9 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 			elseif l_Entry.Stuck then
 				s_Stuck = s_Stuck + 1
 			elseif s_Soldier == nil or not _Carries(s_Bot, l_Id) then
-				l_Entry.Lost = true -- died (a respawn clears _RemoteWalk) or taken by another order
+				l_Entry.Lost = true -- died (a respawn clears _RemoteWalk) or taken by another command
 				s_Lost = s_Lost + 1
-				m_Logger:Write(string.format('order %s: lost %s (soldier=%s remoteWalk=%s)', tostring(l_Id),
+				m_Logger:Write(string.format('command %s: lost %s (soldier=%s remoteWalk=%s)', tostring(l_Id),
 					tostring(s_Bot.m_Player and s_Bot.m_Player.name), tostring(s_Soldier ~= nil),
 					tostring(s_Bot._RemoteWalk and s_Bot._RemoteWalk.CommandId)))
 			elseif l_Entry.Arrived then
@@ -688,7 +642,7 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 						_Command(s_Bot, l_Id, s_Points)
 						l_Entry.Anchor, l_Entry.AnchorTime = s_Here:Clone(), s_Now
 						s_Walking = s_Walking + 1
-						m_Logger:Write(string.format('order %s: %s stuck, rerouted (%d)', tostring(l_Id),
+						m_Logger:Write(string.format('command %s: %s stuck, rerouted (%d)', tostring(l_Id),
 							tostring(s_Bot.m_Player and s_Bot.m_Player.name), l_Entry.Reroutes))
 					else
 						l_Entry.Stuck = true
@@ -704,25 +658,25 @@ function CommanderExecutor:OnBotManagerPreUpdate(p_DeltaTime)
 		local s_Total = #l_State.Bots
 		if s_Total == 0 or s_Lost == s_Total then
 			_Status(l_Id, 'failed', 'all bots died or were given other orders')
-			self.m_Orders[l_Id] = nil
+			self.m_Commands[l_Id] = nil
 		elseif s_Walking == 0 then
 			local s_Note = s_Arrived .. '/' .. s_Total .. ' arrived, holding'
 			if s_Stuck > 0 then s_Note = s_Note .. ', ' .. s_Stuck .. ' stuck on the way' end
 			if s_Lost > 0 then s_Note = s_Note .. ', ' .. s_Lost .. ' lost' end
 			-- nobody got there: that is a failure, not "done"
 			_Status(l_Id, s_Arrived > 0 and 'done' or 'failed', s_Note)
-			self.m_Orders[l_Id] = nil -- the bots keep holding (their _RemoteWalk stays) until released
-		elseif s_Now - l_State.Started > ORDER_TIMEOUT then
+			self.m_Commands[l_Id] = nil -- the bots keep holding (their _RemoteWalk stays) until released
+		elseif s_Now - l_State.Started > COMMAND_TIMEOUT then
 			_Status(l_Id, s_Arrived > 0 and 'done' or 'failed',
 				'timed out: ' .. s_Arrived .. '/' .. s_Total .. ' arrived, ' .. s_Stuck .. ' stuck')
-			self.m_Orders[l_Id] = nil
+			self.m_Commands[l_Id] = nil
 		end
 	end
 end
 
-if g_CommanderExecutor == nil then
-	---@type CommanderExecutor
-	g_CommanderExecutor = CommanderExecutor()
+if g_BotCommands == nil then
+	---@type BotCommands
+	g_BotCommands = BotCommands()
 end
 
-return g_CommanderExecutor
+return g_BotCommands

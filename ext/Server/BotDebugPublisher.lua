@@ -1,19 +1,18 @@
--- BotDebugPublisher: each bot's route, target point, command and shoot target for the rm-commander bridge's debug view.
--- Why: the rm-commander bridge is a separate VU mod with its own Lua VM, so it cannot read a bot's
--- _FollowWayPoints / _TargetPoint / _RemoteWalk / _ShootPlayerId. This plugin hands them over on the
--- same RMCommander:* event channel the executor already uses, and ONLY while the bridge asks for them,
--- so a normal round pays nothing.
+-- BotDebugPublisher: each bot's route, target point, command and shoot target, for another mod's debug view.
+-- Why: another VU mod has its own Lua VM, so it cannot read a bot's _FollowWayPoints / _TargetPoint /
+-- _RemoteWalk / _ShootPlayerId. This hands them over on an event, and ONLY while that mod asks for them,
+-- so a normal round pays nothing. Part of the cross-mod API (PluginManager).
 --
---   bridge -> fun-bots   Events:Dispatch('RMCommander:BotDebugMode', routes, targets)
---                          routes  = true: publish every bot's route (debug mode in the browser)
---                          targets = true: publish who each bot is shooting at / tracking
---   fun-bots -> bridge   Events:Dispatch('RMCommander:BotDebug', rows)        2 Hz while anything is on
---                          rows = { { p = playerId, s = shootPlayerId|0, c = commandId|'',
---                                     t = { x, y, z }|nil,              -- _TargetPoint.Position
---                                     w = { x1, y1, z1, x2, ... } }, ... } -- _FollowWayPoints[1..40]
+--   mod -> fun-bots   Events:Dispatch('FunBots:DebugMode', routes, targets)
+--                       routes  = true: publish every bot's route
+--                       targets = true: publish who each bot is shooting at / tracking
+--   fun-bots -> mod   Events:Dispatch('FunBots:BotDebug', rows)        2 Hz while anything is on
+--                       rows = { { p = playerId, s = shootPlayerId|0, c = commandTag|'',   -- 'cmd<id>' (BotCommands)
+--                                  t = { x, y, z }|nil,              -- _TargetPoint.Position
+--                                  w = { x1, y1, z1, x2, ... } }, ... } -- _FollowWayPoints[1..40]
 --
--- The bridge re-sends BotDebugMode every few seconds while it wants data, so a fun-bots restart or a
--- lost event turns the stream back on, and a bridge that went away turns it off (TIMEOUT below).
+-- The mod re-sends DebugMode every few seconds while it wants data, so a fun-bots restart or a
+-- lost event turns the stream back on, and a mod that went away turns it off (TIMEOUT below).
 -- Reads only; touches no bot state.
 
 ---@type BotManager
@@ -21,14 +20,14 @@ local m_BotManager = require('BotManager')
 
 local INTERVAL = 0.5     -- seconds between two publications
 local MAX_POINTS = 40    -- route points per bot
-local TIMEOUT = 15.0     -- seconds without a BotDebugMode from the bridge -> stop
+local TIMEOUT = 15.0     -- seconds without a DebugMode from the mod -> stop
 
 local BotDebugPublisher = class('BotDebugPublisher')
 
 function BotDebugPublisher:__init()
 	self.m_Routes, self.m_Targets = false, false
 	self.m_Timer, self.m_Age = 0.0, 0.0
-	Events:Subscribe('RMCommander:BotDebugMode', self, self.OnMode)
+	Events:Subscribe('FunBots:DebugMode', self, self.OnMode)
 	Events:Subscribe('Engine:Update', self, self.OnEngineUpdate)
 end
 
@@ -77,7 +76,7 @@ function BotDebugPublisher:OnEngineUpdate(p_DeltaTime)
 			s_Rows[#s_Rows + 1] = s_Row
 		end
 	end
-	Events:Dispatch('RMCommander:BotDebug', s_Rows)
+	Events:Dispatch('FunBots:BotDebug', s_Rows)
 end
 
 return BotDebugPublisher()

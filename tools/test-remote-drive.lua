@@ -30,7 +30,7 @@ RayCastFlags = { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 
 for _, m in ipairs({ 'Vehicles', 'NodeCollection', '__shared/Utilities', 'PathSwitcher', 'BotManager', 'GameDirector', 'Globals', 'NavZones', 'PluginManager' }) do
 	package.preload[m] = function() return setmetatable({}, { __index = function() return function() end end }) end
 end
-g_GameDirector, g_BotStates, g_CommanderExecutor = {}, { States = {} }, {}
+g_GameDirector, g_BotStates, g_BotCommands = {}, { States = {} }, {}
 dofile(HERE .. '/ext/Server/Bot/VehicleMovement.lua')
 local vm = setmetatable({}, VehicleMovement)
 

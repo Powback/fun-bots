@@ -2,11 +2,45 @@
 ---@overload fun():PluginManager
 PluginManager = class('PluginManager')
 
+-- Extending fun-bots without forking it. Two ways in:
+--
+-- 1. In-process plugins: Lua code that runs inside fun-bots (its own Lua state) registers with
+--    Register(name, plugin) and attaches to hooks with AddHook (CallHook / FilterHook / Notify below).
+--    BotCommands is one (OnBotManagerPreUpdate).
+--
+-- 2. Another VU mod. Every mod has its own Lua state, so it can neither require() this file nor read a bot's
+--    fields; it talks to fun-bots over Events (Events:Dispatch / Events:Subscribe work across mods; pass
+--    numbers, strings, booleans and tables of them). The whole cross-mod API:
+--
+--    fun-bots -> mod
+--      FunBots:Ready              ()                          fun-bots (re)loaded: send your setup again
+--      FunBots:CommandStatus      (id, status, note)          BotCommands: 'executing' | 'done' | 'failed'
+--      FunBots:BotCommand         (playerId, id)              a bot took command id (0: it is free again)
+--      FunBots:SpawnRequested     (playerId, teamId, squadId) spawn this bot's soldier (while SpawnExternally holds)
+--      FunBots:BotLoadout         (playerId, summary)         the weapons read back from that soldier
+--      FunBots:BotDebug           (rows)                      BotDebugPublisher, while DebugMode is on
+--
+--    mod -> fun-bots
+--      FunBots:Command            (command)                   move/hold/release a squad or bot (BotCommands)
+--      FunBots:CommandCancel      (id)
+--      FunBots:SpawnExternally    (owner, seconds)            for that long, new bot soldiers come from the mod:
+--                                                             fun-bots creates the bot, sends SpawnRequested and
+--                                                             adopts the soldier that appears. Renew it while it
+--                                                             should hold; seconds = 0 ends it.
+--      FunBots:SpawnResult        (playerId, ok, text)        the mod's answer to SpawnRequested; ok: fun-bots
+--                                                             reads the real weapons back (launcher slot, gadgets)
+--      FunBots:WeaponAliases      (table)                     asset leaf -> fun-bots weapon name, for that read
+--      FunBots:DebugMode          (routes, targets)           BotDebugPublisher on/off (renew every few seconds)
+
 ---@type Logger
 local m_Logger = Logger("PluginManager", true)
 
+-- seconds without a renewal before a SpawnExternally lease of another mod ends
+local SPAWN_LEASE_MAX = 60.0
+
 function PluginManager:__init()
 	self:RegisterVars()
+	self:RegisterRemoteEvents()
 end
 
 function PluginManager:RegisterVars()
@@ -232,6 +266,79 @@ function PluginManager:Notify(p_EventName, ...)
 			end
 		end
 	end
+end
+
+-- =============================================
+-- Other mods (Events, see the top of this file)
+-- =============================================
+
+function PluginManager:RegisterRemoteEvents()
+	---@type table<string, number> owner -> game time its SpawnExternally lease ends
+	self.m_SpawnLeases = {}
+
+	Events:Subscribe('Extension:Loaded', self, function()
+		Events:Dispatch('FunBots:Ready')
+	end)
+	Events:Subscribe('FunBots:SpawnExternally', self, self.OnRemoteSpawnExternally)
+	Events:Subscribe('FunBots:SpawnResult', self, self.OnRemoteSpawnResult)
+	Events:Subscribe('FunBots:WeaponAliases', self, function(_, p_Aliases)
+		require('BotSpawner'):AddWeaponAliases(p_Aliases)
+	end)
+
+	-- A lease of another mod answers the spawn hook, and its spawn requests go out as events.
+	self:AddHook('BotSpawner:SpawnExternally', function()
+		if self:_RemoteSpawnOwner() ~= nil then return true end
+		return nil
+	end, 100)
+	self:Register('remote-mods', {
+		OnBotSpawnRequested = function(_, p_Bot)
+			if self:_RemoteSpawnOwner() == nil or p_Bot.m_Player == nil then return end
+			Events:Dispatch('FunBots:SpawnRequested', p_Bot.m_Player.id, p_Bot.m_Player.teamId, p_Bot.m_Player.squadId)
+		end,
+	})
+end
+
+---The mod whose SpawnExternally lease holds now, or nil.
+---@return string|nil
+function PluginManager:_RemoteSpawnOwner()
+	local s_Now = require('__shared/Utilities'):GetTime()
+	for l_Owner, l_Until in pairs(self.m_SpawnLeases) do
+		if s_Now < l_Until then return l_Owner end
+	end
+	return nil
+end
+
+---@param p_Owner string
+---@param p_Seconds number
+function PluginManager:OnRemoteSpawnExternally(p_Owner, p_Seconds)
+	local s_Owner = tostring(p_Owner)
+	local s_Seconds = math.min(math.max(tonumber(p_Seconds) or 0, 0), SPAWN_LEASE_MAX)
+	local s_Had = self:_RemoteSpawnOwner() ~= nil
+	if s_Seconds <= 0 then
+		self.m_SpawnLeases[s_Owner] = nil
+	else
+		self.m_SpawnLeases[s_Owner] = require('__shared/Utilities'):GetTime() + s_Seconds
+	end
+	local s_Has = self:_RemoteSpawnOwner() ~= nil
+	if s_Has ~= s_Had then
+		m_Logger:Write(s_Has and ('bot soldiers are spawned by ' .. s_Owner) or 'bot soldiers are spawned by fun-bots again')
+	end
+end
+
+---@param p_PlayerId integer
+---@param p_Ok boolean
+---@param p_Text string|nil
+function PluginManager:OnRemoteSpawnResult(p_PlayerId, p_Ok, p_Text)
+	if not p_Ok then return end -- the bot waits; its respawn timer asks again
+	local s_Id = math.tointeger(tonumber(p_PlayerId) or -1) or -1
+	local s_Bot = require('BotManager'):GetBotById(s_Id)
+	if s_Bot == nil then return end
+	local s_Ok, s_Summary = pcall(function() return require('BotSpawner'):ReadWeaponsFromSoldier(s_Bot) end)
+	if not s_Ok then
+		m_Logger:Warning('weapons read failed for ' .. tostring(s_Id) .. ': ' .. tostring(s_Summary))
+		return
+	end
+	Events:Dispatch('FunBots:BotLoadout', s_Id, s_Summary)
 end
 
 -- =============================================

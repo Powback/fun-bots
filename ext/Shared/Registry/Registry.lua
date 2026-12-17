@@ -274,10 +274,6 @@ Registry = {
 		-- and the first object top) on a 4 m grid over the level ('ground truth:' lines). The bake's heights are
 		-- checked against it (tools/navbake); it never changes a mesh.
 		NAV_GROUND_DUMP = false,
-		-- SquadLeaderAI's contact drill (cover, bounding, flank, fall back) for which teams: 0 = both, 1 or 2 = that
-		-- team only, -1 = none. Without the drill contacts are still tracked and reported (CONTACT REPORT) but the
-		-- bots fight on their own: the A/B control, head to head in one round (swap sides the next).
-		CONTACT_DRILL_TEAM = 0,
 		-- Seconds a bot tries to free a stuck ground-vehicle before they exit it and continue on foot.
 		VEHICLE_STUCK_EXIT_TIME = 30.0,
 		-- Trace delta, a bot uses when they are off a trace path to find his way back to the best path.
@@ -391,8 +387,8 @@ Registry = {
 	BOT_SPAWN = {
 		-- Spawn the bots with no human on the server (bots-only matches). The same effect as DEBUG_BRIDGE, without its traffic.
 		BOTS_WITHOUT_PLAYERS = false,
-		-- Bots per squad before the next squad opens. 4 is vanilla BF3's squad; RealityMod squads take 8, and its
-		-- servers set 7 (a seat left for a human squad leader): at 4, 100 bots made 9 squads of 4 a side.
+		-- Bots per squad before the next squad opens. 4 is vanilla BF3's squad; a mod with bigger squads (8) can
+		-- set 7 (a seat left for a human squad leader): at 4, 100 bots made 9 squads of 4 a side.
 		SQUAD_SIZE = 4,
 		-- use new bots for every rounds or keep old ones
 		KEEP_BOTS_ON_NEW_ROUND = true,

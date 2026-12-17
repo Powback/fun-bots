@@ -14,7 +14,7 @@ local GRENADE_ARC_SEGMENTS = 4
 -- Seconds between two "AT: ... fires ..." lines of the same bot.
 local AT_LOG_INTERVAL = 30.0
 
----The soldier weapon that is the bot's launcher: the slot the kit put it in (RealityMod: slot 2, read by
+---The soldier weapon that is the bot's launcher: the slot the kit put it in (another mod's kit: e.g. slot 2, read by
 ---BotSpawner:ReadWeaponsFromSoldier), else fun-bots' own gadget slot 3.
 ---@param p_Bot Bot
 ---@param p_Weapons SoldierWeapon[]
