@@ -223,9 +223,13 @@ local function _Route(p_Bot, p_End, p_Flat)
 	-- (a low wall, a ledge) carry the jump flag the path follower knows (ExtraMode 1).
 	local s_Leg = 1
 	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
-		local s_Jump = (l_Point.Flags or 0) & NavZoneFlags.Jump ~= 0
+		local s_Flags = l_Point.Flags or 0
+		local s_Jump = s_Flags & NavZoneFlags.Jump ~= 0
+		local s_Node = l_Point.Point and s_Mesh.Points[l_Point.Point]
 		s_Points[#s_Points + 1] = {
-			SpeedMode = BotMoveSpeeds.Sprint, Position = l_Point.Position, ExtraMode = s_Jump and 1 or 0,
+			SpeedMode = (s_Flags & NavZoneFlags.Crouch ~= 0) and BotMoveSpeeds.SlowCrouch or BotMoveSpeeds.Sprint,
+			Position = l_Point.Position, ExtraMode = s_Jump and 1 or 0, Flags = s_Flags,
+			Narrow = l_Point.Narrow, Tight = l_Point.Tight, Clearance = s_Node and s_Node.Clearance,
 			EdgeFrom = s_Route[s_Leg], EdgeTo = s_Route[s_Leg + 1],
 		}
 		if l_Point.Point ~= nil then s_Leg = s_Leg + 1 end
@@ -251,7 +255,7 @@ local function _Command(p_Bot, p_CommandId, p_Points)
 	p_Bot.m_Border = nil
 	p_Bot._FollowTargetPlayer = nil -- a member following its squad leader: the command wins
 	p_Bot._CommandFollow = nil
-	p_Bot._RemoteWalk = { CommandId = _CommandId(p_CommandId) }
+	p_Bot._RemoteWalk = { CommandId = _CommandId(p_CommandId), ManagedRoute = true }
 	p_Bot._FollowWayPoints = p_Points
 	-- A new route starts with no obstacle history: a retry count or skip left from the last walk made the
 	-- movement code skip the first points of this one.
@@ -532,7 +536,9 @@ function BotCommands:_Start(p_Command)
 		else
 			_Command(l_Bot, s_Id, s_Points)
 			local s_Here = l_Bot.m_Player.soldier.worldTransform.trans:Clone()
-			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Target = s_End, Anchor = s_Here, AnchorTime = s_Now, Reroutes = 0, Flat = s_Flat }
+			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Target = s_End,
+				Waypoint = s_Points[1], BestDistance = s_Points[1] and s_Here:Distance(s_Points[1].Position),
+				AnchorTime = s_Now, Reroutes = 0, Flat = s_Flat }
 			s_ShortNote = s_ShortNote or s_Note
 		end
 	end
@@ -650,20 +656,21 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 				-- On the map (x/z), like the 2D click the order came from: the end's height is a ground raycast from
 				-- above, which can hit a roof or canopy metres over where the bot stands (-072743: 0.3 m away on the
 				-- map, never "arrived" in 3D).
-				local s_UsedUp = #s_Bot._FollowWayPoints == 0
+				local s_Next = s_Bot._FollowWayPoints[1]
+				local s_Distance = s_Next and s_Here:Distance(s_Next.Position)
 				local s_MapDistance = math.sqrt((s_Here.x - l_Entry.End.x) ^ 2 + (s_Here.z - l_Entry.End.z) ^ 2)
 				if s_MapDistance <= END_RANGE then
 					l_Entry.Arrived = true
 					s_Bot._FollowWayPoints = {} -- hold the spot
 					s_Arrived = s_Arrived + 1
-				elseif not s_UsedUp and s_Here:Distance(l_Entry.Anchor) >= 1.0 then
-					l_Entry.Anchor, l_Entry.AnchorTime = s_Here:Clone(), s_Now
+				elseif s_Next and (s_Next ~= l_Entry.Waypoint or s_Distance <= l_Entry.BestDistance - 1.0) then
+					-- Circling and strafing can move a metre without advancing along the route.
+					l_Entry.Waypoint, l_Entry.BestDistance, l_Entry.AnchorTime = s_Next, s_Distance, s_Now
 					s_Walking = s_Walking + 1
-				elseif s_UsedUp or s_Now - l_Entry.AnchorTime > STUCK_TIME then
+				elseif not s_Next or s_Now - l_Entry.AnchorTime > STUCK_TIME then
 					-- No progress on this connection: give it up for everyone (penalty, removed once NavDynamic's
 					-- raycast finds geometry in the way), and route the bot around it. After MAX_REROUTES it
 					-- holds where it got to, and says so.
-					local s_Next = s_Bot._FollowWayPoints[1]
 					if s_Next ~= nil and s_Next.EdgeFrom ~= nil and s_Next.EdgeTo ~= nil then
 						local s_Mesh = m_NavZones:GetMesh()
 						if s_Mesh ~= nil then
@@ -678,7 +685,7 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 					end
 					if s_Points ~= nil then
 						_Command(s_Bot, l_Id, s_Points)
-						l_Entry.Anchor, l_Entry.AnchorTime = s_Here:Clone(), s_Now
+						l_Entry.Waypoint, l_Entry.BestDistance, l_Entry.AnchorTime = nil, nil, s_Now
 						s_Walking = s_Walking + 1
 						m_Logger:Write(string.format('command %s: %s stuck, rerouted (%d)', tostring(l_Id),
 							tostring(s_Bot.m_Player and s_Bot.m_Player.name), l_Entry.Reroutes))

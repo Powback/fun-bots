@@ -1173,6 +1173,35 @@ function Bot:UpdateBorder()
 	end
 end
 
+-- The same approach for autonomous zone targets and Commander mesh waypoints.
+function Bot:_ApplyMeshApproach(s_Target, s_DeltaX, s_DeltaZ, s_Distance)
+	-- Close to the target but facing away: slow down while turning (a bot can only turn so fast while it runs).
+	if s_Distance < ZONE_TURN_DISTANCE and self.m_Input ~= nil
+		and self.m_ActiveSpeedValue ~= BotMoveSpeeds.SlowCrouch and self.m_ActiveSpeedValue ~= BotMoveSpeeds.NoMovement then
+		local s_Atan = math.atan(s_DeltaZ, s_DeltaX)
+		local s_Yaw = (s_Atan > math.pi / 2) and (s_Atan - math.pi / 2) or (s_Atan + 3 * math.pi / 2)
+		local s_Turn = math.abs(self.m_Input.authoritativeAimingYaw - s_Yaw) % (2 * math.pi)
+		if s_Turn > math.pi then
+			s_Turn = 2 * math.pi - s_Turn
+		end
+		if s_Turn > ZONE_TURN_ANGLE then
+			self.m_ActiveSpeedValue = BotMoveSpeeds.Slow
+			self._ZoneSpeedReason = 'turn'
+		end
+	end
+
+	-- Where the soldier who recorded the way jumped (a step into a train, over a railing): jump as well.
+	if s_Target.Flags & NavZoneFlags.Jump ~= 0 and s_Distance < ZONE_JUMP_RANGE then
+		self:_SetInput(EntryInputActionEnum.EIAJump, 1)
+		self:_SetInput(EntryInputActionEnum.EIAQuicktimeJumpClimb, 1)
+	end
+end
+
+function Bot:_MeshNeedsWalk(p_Clearance, p_Distance, p_Height)
+	return (p_Clearance ~= nil and p_Clearance < ZONE_NARROW)
+		or (p_Distance < ZONE_STEEP_RANGE and p_Height > ZONE_STEEP)
+end
+
 ---Movement in the zone, instead of Bot:UpdateNormalMovement.
 ---@param p_DeltaTime number
 ---@return boolean true while the bot is in the zone
@@ -1280,8 +1309,8 @@ function Bot:UpdateZoneMovement(p_DeltaTime)
 	local s_DeltaX = s_Target.Position.x - s_Position.x
 	local s_DeltaZ = s_Target.Position.z - s_Position.z
 	local s_Distance = math.sqrt(s_DeltaX * s_DeltaX + s_DeltaZ * s_DeltaZ)
-	local s_Narrow = (s_TargetPoint ~= nil and s_TargetPoint.Clearance < ZONE_NARROW)
-		or (s_Distance < ZONE_STEEP_RANGE and math.abs(s_Target.Position.y - s_Position.y) > ZONE_STEEP)
+	local s_Narrow = self:_MeshNeedsWalk(s_TargetPoint and s_TargetPoint.Clearance,
+		s_Distance, math.abs(s_Target.Position.y - s_Position.y))
 	-- Rush: a defender still far from its MCOM runs to it (walked the last 50 m in the zone, the attackers were there
 	-- first), and while it is armed (walked until it had the job to disarm it; always sprinting in the zone the
 	-- defenders held it worse).
@@ -1313,26 +1342,7 @@ function Bot:UpdateZoneMovement(p_DeltaTime)
 	self._NextTargetPoint = s_State.Targets[s_State.Step + 1]
 
 
-	-- Close to the target but facing away: slow down while turning (a bot can only turn so fast while it runs).
-	if s_Distance < ZONE_TURN_DISTANCE and self.m_Input ~= nil
-		and self.m_ActiveSpeedValue ~= BotMoveSpeeds.SlowCrouch and self.m_ActiveSpeedValue ~= BotMoveSpeeds.NoMovement then
-		local s_Atan = math.atan(s_DeltaZ, s_DeltaX)
-		local s_Yaw = (s_Atan > math.pi / 2) and (s_Atan - math.pi / 2) or (s_Atan + 3 * math.pi / 2)
-		local s_Turn = math.abs(self.m_Input.authoritativeAimingYaw - s_Yaw) % (2 * math.pi)
-		if s_Turn > math.pi then
-			s_Turn = 2 * math.pi - s_Turn
-		end
-		if s_Turn > ZONE_TURN_ANGLE then
-			self.m_ActiveSpeedValue = BotMoveSpeeds.Slow
-			self._ZoneSpeedReason = 'turn'
-		end
-	end
-
-	-- Where the soldier who recorded the way jumped (a step into a train, over a railing): jump as well.
-	if s_Target.Flags & NavZoneFlags.Jump ~= 0 and s_Distance < ZONE_JUMP_RANGE then
-		self:_SetInput(EntryInputActionEnum.EIAJump, 1)
-		self:_SetInput(EntryInputActionEnum.EIAQuicktimeJumpClimb, 1)
-	end
+	self:_ApplyMeshApproach(s_Target, s_DeltaX, s_DeltaZ, s_Distance)
 
 	local s_Reach = (s_Target.Point ~= nil and not s_Narrow) and ZONE_REACH_POINT or ZONE_REACH_CORNER
 	if self.m_ActiveSpeedValue == BotMoveSpeeds.Sprint then

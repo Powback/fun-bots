@@ -822,6 +822,13 @@ function Bot:_ObstacleHandling(p_Velocity, p_DistanceSquared, p_HeightDistance, 
 		end
 
 		if self._ObstacleRetryCounter >= 2 then -- Try next waypoint.
+			if self._RemoteWalk and self._RemoteWalk.ManagedRoute then
+				-- Keep the blocked edge for BotCommands to report and reroute. A path-index
+				-- skip or teleport here would erase the very connection that failed.
+				self._ObstacleRetryCounter = 0
+				self:_ResetObstacleSequence()
+				return { false, 0 }
+			end
 			-- All tries failed (not too high up, then nothing was tried): a known obstacle for the next bots.
 			if not s_Known and self._ObstacleRetryCounter == 2 and s_Node.PathIndex ~= nil then
 				local s_Level = SharedUtils:GetLevelName()
@@ -1430,12 +1437,21 @@ function Bot:UpdateNormalMovement(p_DeltaTime)
 			self._TargetPoint = s_Point
 			self._NextTargetPoint = s_NextPoint
 
-			local s_Result = self:_ObstacleHandling(s_Velocity, 0, s_HeightDistance, p_DeltaTime, s_SoldierPos)
+			if self._RemoteWalk and s_Point.EdgeFrom and s_Point.Flags then
+				local s_Distance = math.sqrt(s_DistanceFromTargetSquared)
+				if self.m_ActiveSpeedValue == BotMoveSpeeds.Sprint
+					and (s_Point.Narrow or s_Point.Tight or self:_MeshNeedsWalk(s_Point.Clearance, s_Distance, s_HeightDistance)) then
+					self.m_ActiveSpeedValue = BotMoveSpeeds.Normal
+				end
+				self:_ApplyMeshApproach(s_Point, s_DifferenceX, s_DifferenceY, s_Distance)
+			end
+
+			local s_Result = self:_ObstacleHandling(s_Velocity, s_DistanceFromTargetSquared, s_HeightDistance, p_DeltaTime, s_SoldierPos)
 			if s_Result == nil then
 				self._StuckTimer = 0.0
 				return
 			else
-				if s_Result[1] == true then
+				if s_Result[1] == true and (s_Result[2] == 0 or not (self._RemoteWalk and self._RemoteWalk.ManagedRoute)) then
 					s_DistanceFromTargetSquared = 0
 					s_HeightDistance = 0
 					if s_Result[2] ~= 0 then
@@ -1781,7 +1797,7 @@ function Bot:UpdateTargetMovement()
 			-- On the mesh only close to the target: the points and corners lie far apart, the next one can be beside
 			-- the target (around a wall), "beyond" it is then everything on the side the bot comes from.
 			if not s_Skip and s_Distance > (self._LastWayDistance + 0.001) and self._ObstacleSequenceTimer == 0
-				and (self.m_Zone == nil or s_Distance < ZONE_SKIP_RANGE) then
+				and ((self.m_Zone == nil and not self._TargetPoint.EdgeFrom) or s_Distance < ZONE_SKIP_RANGE) then
 				local s_TargetPos = self._TargetPoint.Position
 				local s_NextPos = s_NextTargetPoint.Position
 				s_Skip = (s_SoldierPos.x - s_TargetPos.x) * (s_NextPos.x - s_TargetPos.x) +
