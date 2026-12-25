@@ -785,7 +785,7 @@ function Bot:_ObstacleHandling(p_Velocity, p_DistanceSquared, p_HeightDistance, 
 				else
 					self:_SetInput(EntryInputActionEnum.EIAFire, 1)
 				end
-			else
+			elseif self._TargetPoint == nil or not self:IsMateInFire(self._TargetPoint.Position, 3.0) then -- a mate is no obstacle to shoot
 				self:_SetInput(EntryInputActionEnum.EIAFire, 1)
 			end
 		elseif self._ObstacleSequenceTimer > 1.3 then -- Step 2

@@ -23,7 +23,41 @@ local function _Launcher(p_Bot, p_Weapons)
 	return p_Weapons[(p_Bot.m_PrimaryGadgetSlot or WeaponSlot.WeaponSlot_2) + 1]
 end
 
+local MATE_LANE = 0.7         -- metres beside the line of fire a teammate is in it
+local MATE_RANGE = 25.0       -- metres: farther ones are left to luck
+local MATE_CHECK = 0.15       -- seconds one answer holds
+
+---Does a teammate on foot stand in the line of fire from the bot to p_Target? With friendly fire on (RealityMod) one
+---down in nine came from a teammate 1 to 6 m behind.
+---@param p_Target Vec3
+---@param p_Range? number metres looked at, at most
+---@return boolean
+function Bot:IsMateInFire(p_Target, p_Range)
+	local s_Now = m_Utilities:GetTime()
+	if self._MateFireAt ~= nil and s_Now - self._MateFireAt < MATE_CHECK and s_Now >= self._MateFireAt then return self._MateFire end
+	local s_From = self.m_Player.soldier.worldTransform.trans
+	local s_X, s_Y, s_Z = p_Target.x - s_From.x, p_Target.y - s_From.y, p_Target.z - s_From.z
+	local s_Length = math.max(0.01, math.sqrt(s_X * s_X + s_Z * s_Z))
+	local s_Range = math.min(s_Length, p_Range or MATE_RANGE)
+	self._MateFireAt, self._MateFire = s_Now, false
+	for _, l_Player in pairs(PlayerManager:GetPlayersByTeam(self.m_Player.teamId)) do
+		if l_Player ~= self.m_Player and l_Player.soldier ~= nil then
+			local s_Pos = l_Player.soldier.worldTransform.trans
+			local s_Dx, s_Dz = s_Pos.x - s_From.x, s_Pos.z - s_From.z
+			local s_Along = (s_Dx * s_X + s_Dz * s_Z) / s_Length
+			if s_Along > 0.2 and s_Along < s_Range and math.abs(s_Dx * s_Z - s_Dz * s_X) / s_Length < MATE_LANE
+				and math.abs(s_Pos.y - s_From.y - s_Y * s_Along / s_Length) < 1.6 then
+				self._MateFire = true
+				break
+			end
+		end
+	end
+	return self._MateFire
+end
+
 local function _Fire(p_Bot)
+	local s_Target = p_Bot._ShootPlayer and p_Bot._ShootPlayer.soldier
+	if s_Target ~= nil and p_Bot:IsMateInFire(s_Target.worldTransform.trans) then return end
 	p_Bot._SoundTimer = 0.0
 	p_Bot:_SetInput(EntryInputActionEnum.EIAFire, 1)
 end
