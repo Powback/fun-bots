@@ -23,6 +23,7 @@ BotCommands = class('BotCommands')
 --                  other bot was sent to), and crouches into low cover. Without cover there: the point itself.
 --          kind 'fire': no movement, the bot keeps the command it has. It fires at the player `at` (a player id) for
 --                  `seconds`, seen or not (covering fire). 'done', or 'failed' when it cannot.
+--          kinds 'enter', 'exit', 'drive': vehicles (VehicleCommands.lua).
 --        Events:Dispatch('FunBots:CommandCancel', id)
 --   out  Events:Dispatch('FunBots:CommandStatus', id, 'executing'|'done'|'failed', note)
 --        Events:Dispatch('FunBots:BotCommand', playerId, id)   -- id 0 when the bot is free again
@@ -45,6 +46,8 @@ local m_NavZones = require('NavZones')
 local m_Utilities = require('__shared/Utilities')
 ---@type PluginManager
 local m_PluginManager = require('PluginManager')
+---@type VehicleCommands
+local m_VehicleCommands = require('VehicleCommands')
 
 local UPDATE_INTERVAL = 0.25  -- seconds between progress checks
 local END_RANGE = 3.0         -- metres: a bot this close to its end point has arrived
@@ -425,7 +428,7 @@ function BotCommands:RouteVehicle(p_Bot, p_End)
 	end
 	-- Plugin hook: extra costs per mesh point (e.g. round vehicles left stuck on a road), nil for none.
 	-- Hook receives (vehicleMesh) and returns a point index -> cost table.
-	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh)
+	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh) or m_VehicleCommands:WreckDanger(s_Mesh)
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class)
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
@@ -532,6 +535,8 @@ function BotCommands:_Start(p_Command)
 			if s_Taken[l_State.Bots[l_Index].Bot] then table.remove(l_State.Bots, l_Index) end
 		end
 	end
+
+	if m_VehicleCommands:Start(p_Command, s_Id, s_Bots[1], m_Utilities:GetTime()) then return end
 
 	if p_Command.kind == 'release' then
 		for _, l_Bot in ipairs(s_Bots) do _Release(l_Bot, nil) end
@@ -640,6 +645,7 @@ function BotCommands:OnLevelDestroy()
 	self.m_Commands = {}
 	self.m_CoverTaken = {}
 	self.m_Fire = {}
+	m_VehicleCommands:OnLevelDestroy()
 end
 
 -- ─── Progress (PluginManager notify, every bot-manager update) ─────────────
@@ -706,6 +712,8 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 	end
 	if s_Now < self.m_NextUpdate then return end
 	self.m_NextUpdate = s_Now + UPDATE_INTERVAL
+
+	m_VehicleCommands:Update(s_Now)
 
 	-- covering fire runs out: the bot lets go of a target it still has from the command
 	for l_Id, l_Fire in pairs(self.m_Fire or {}) do
@@ -802,6 +810,9 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 		end
 	end
 end
+
+m_VehicleCommands:Init({ Command = _Command, Carries = _Carries, Status = _Status,
+	Route = function(p_Bot, p_End) return BotCommands:RouteVehicle(p_Bot, p_End) end })
 
 if g_BotCommands == nil then
 	---@type BotCommands

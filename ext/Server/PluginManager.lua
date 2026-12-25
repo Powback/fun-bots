@@ -26,8 +26,9 @@ PluginManager = class('PluginManager')
 --
 --    mod -> fun-bots
 --      FunBots:Command            (command)                   move (to cover, firing on the move)/hold/release/follow/
---                                                             covering fire of a squad or bot (BotCommands;
---                                                             the command table and its options are listed there)
+--                                                             covering fire of a squad or bot; enter/exit/drive a vehicle
+--                                                             (BotCommands, VehicleCommands: the command table and
+--                                                             its options are listed there)
 --      FunBots:CommandCancel      (id)
 --      FunBots:SpawnExternally    (owner, seconds)            for that long, new bot soldiers come from the mod:
 --                                                             fun-bots creates the bot, sends SpawnRequested and

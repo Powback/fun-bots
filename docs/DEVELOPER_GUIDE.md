@@ -197,7 +197,8 @@ Another VU mod runs in its own Lua state: it cannot `require` fun-bots' files or
 fun-bots over `Events` named `FunBots:*` (commands that move, hold or release bots and report back, spawning the
 bots' soldiers itself, reading back the weapons of those soldiers, per-bot debug data). The full list is at the top
 of [PluginManager.lua](../ext/Server/PluginManager.lua); the commands are in
-[BotCommands.lua](../ext/Server/BotCommands.lua). Code inside fun-bots extends it through the same file's
+[BotCommands.lua](../ext/Server/BotCommands.lua) (on foot) and
+[VehicleCommands.lua](../ext/Server/VehicleCommands.lua). Code inside fun-bots extends it through the same file's
 in-process hooks (`AddHook`, `Register`).
 
 ---

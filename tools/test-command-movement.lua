@@ -29,6 +29,7 @@ for _,name in ipairs({'BotManager','Vehicles','PluginManager','NavRoutes','NodeC
 	package.loaded[name] = {}
 end
 Bot, g_BotCommands = class(), {}
+package.loaded.VehicleCommands = setmetatable({}, { __index = function() return function() end end })
 dofile(HERE .. '/ext/Server/BotCommands.lua')
 dofile(HERE .. '/ext/Server/Bot/BotZoneMovement.lua')
 dofile(HERE .. '/ext/Server/Bot/BotMovement.lua')

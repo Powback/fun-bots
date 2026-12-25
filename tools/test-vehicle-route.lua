@@ -50,6 +50,7 @@ local nav = {
 }
 package.preload['NavZones'] = function() return nav end
 g_BotCommands = {} -- skip the constructor
+package.loaded.VehicleCommands = setmetatable({}, { __index = function() return function() end end })
 dofile(HERE .. '/ext/Server/BotCommands.lua')
 local executor = setmetatable({}, BotCommands)
 

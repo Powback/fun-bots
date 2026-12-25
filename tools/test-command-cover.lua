@@ -34,6 +34,7 @@ package.loaded['__shared/Utilities'] = { GetTime = function() return now end }
 for _, name in ipairs({ 'Vehicles', 'PluginManager', 'NavRoutes', 'NodeCollection', 'PathSwitcher', 'Debug/DebugBridge' }) do package.loaded[name] = {} end
 Config, Registry, Debug = {}, { BOT = {} }, { Server = {} }
 g_BotCommands = {}
+package.loaded.VehicleCommands = setmetatable({}, { __index = function() return function() end end })
 dofile(HERE .. '/ext/Server/BotCommands.lua')
 local c = setmetatable({ m_VehicleCheckFailed = true, m_NextUpdate = 0, m_Commands = {}, m_CoverTaken = {}, m_Fire = {} }, BotCommands)
 local function move(id, unit, extra)
