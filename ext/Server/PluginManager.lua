@@ -22,10 +22,11 @@ PluginManager = class('PluginManager')
 --      FunBots:BotState           (rows)                      BotStatePublisher, while BotStateMode is on: per bot
 --                                                             its state, how it moves (follow/command/path/vehicle),
 --                                                             whom it follows, way-points left, speed mode, speed,
---                                                             shoot target, stuck time (the fields are listed there)
+--                                                             shoot target, suppression, stuck time (the fields are listed there)
 --
 --    mod -> fun-bots
---      FunBots:Command            (command)                   move/hold/release/follow a squad or bot (BotCommands;
+--      FunBots:Command            (command)                   move (to cover, firing on the move)/hold/release/follow/
+--                                                             covering fire of a squad or bot (BotCommands;
 --                                                             the command table and its options are listed there)
 --      FunBots:CommandCancel      (id)
 --      FunBots:SpawnExternally    (owner, seconds)            for that long, new bot soldiers come from the mod:

@@ -16,6 +16,13 @@ BotCommands = class('BotCommands')
 --          direct = true: no nav-mesh route, the bots go straight to the point (a few metres, open ground: a
 --                  formation slot next to a leader); stuck, they are routed over the mesh after all
 --          quiet = true: no log line for the command (a sender that re-issues many small ones)
+--          manoeuvre = true: the bot keeps moving and fires on the move instead of stopping to fight
+--          pinned = true: with manoeuvre, it moves on even while pinned by suppression (a move to cover)
+--          cover = { x, y, z }: an enemy's position. The bot goes to the cover from there nearest to the target
+--                  point instead of the point itself (NavZones' cover masks, COVER_SEARCH m around it, a spot no
+--                  other bot was sent to), and crouches into low cover. Without cover there: the point itself.
+--          kind 'fire': no movement, the bot keeps the command it has. It fires at the player `at` (a player id) for
+--                  `seconds`, seen or not (covering fire). 'done', or 'failed' when it cannot.
 --        Events:Dispatch('FunBots:CommandCancel', id)
 --   out  Events:Dispatch('FunBots:CommandStatus', id, 'executing'|'done'|'failed', note)
 --        Events:Dispatch('FunBots:BotCommand', playerId, id)   -- id 0 when the bot is free again
@@ -46,12 +53,18 @@ local STUCK_TIME = 8.0        -- seconds without 1 m of progress: the connection
 local MAX_REROUTES = 3        -- times a bot is routed around a blocked connection before it holds where it got to
 local COMMAND_TIMEOUT = 240.0 -- seconds before a command is reported with whatever arrived
 
+local COVER_SEARCH = 16.0     -- metres around the target of a `cover` command searched for a cover point
+local COVER_HOLD = 20.0       -- seconds a cover point stays with the bot sent to it
+local FIRE_MAX = 15.0         -- seconds of covering fire at most
+
 local POSITIONAL = { move = true, attack = true, defend = true, regroup = true }
 
 function BotCommands:__init()
 	---@type table<integer|string, table> command id -> command state
 	self.m_Commands = {}
 	self.m_NextUpdate = 0.0
+	self.m_CoverTaken = {} -- mesh point -> { Bot = player id, Until = time }
+	self.m_Fire = {}       -- player id -> { Bot, Target, Until }: covering fire
 
 	Events:Subscribe('FunBots:Command', self, self.OnCommand)
 	Events:Subscribe('FunBots:CommandCancel', self, self.OnCancel)
@@ -248,14 +261,16 @@ local function _Route(p_Bot, p_End, p_Flat)
 end
 
 ---Take the bot off its own movement and onto p_Points (empty = hold where it is).
-local function _Command(p_Bot, p_CommandId, p_Points)
+---@param p_Options? { Manoeuvre: boolean?, MovePinned: boolean? } as CommandBot's
+local function _Command(p_Bot, p_CommandId, p_Points, p_Options)
 	p_Bot._TargetPoint = nil
 	p_Bot._NextTargetPoint = nil
 	p_Bot.m_Zone = nil
 	p_Bot.m_Border = nil
 	p_Bot._FollowTargetPlayer = nil -- a member following its squad leader: the command wins
 	p_Bot._CommandFollow = nil
-	p_Bot._RemoteWalk = { CommandId = _CommandId(p_CommandId), ManagedRoute = true }
+	p_Bot._RemoteWalk = { CommandId = _CommandId(p_CommandId), ManagedRoute = true,
+		Manoeuvre = p_Options and p_Options.Manoeuvre or nil, MovePinned = p_Options and p_Options.MovePinned or nil }
 	p_Bot._FollowWayPoints = p_Points
 	-- A new route starts with no obstacle history: a retry count or skip left from the last walk made the
 	-- movement code skip the first points of this one.
@@ -276,6 +291,53 @@ function BotCommands:RouteBot(p_Bot, p_End)
 	local s_Ok, s_Points, s_Reach, s_Note = pcall(_Route, p_Bot, p_End)
 	if not s_Ok then return nil, tostring(s_Points) end
 	return s_Points, s_Reach, s_Note
+end
+
+---Cover from p_Enemy near p_Near: the mesh points within COVER_SEARCH, scored by the bake's directional masks (high
+---cover best, low cover next, the old count only as a tiebreak), then by distance. Not beyond the enemy, not farther
+---from it than p_Near plus a little, not a spot another bot was sent to. No raycast: the masks are verified per level.
+---@return Vec3|nil position, boolean low the soldier has to crouch behind it
+function BotCommands:_CoverNear(p_PlayerId, p_Near, p_Enemy, p_Now)
+	local s_Mesh = m_NavZones:GetMesh()
+	if s_Mesh == nil or s_Mesh.Grid == nil then return nil, false end
+	local function flat(p_X, p_Z, p_B) return math.sqrt((p_X - p_B.x) ^ 2 + (p_Z - p_B.z) ^ 2) end
+	local s_Best, s_BestScore, s_BestLow = nil, -math.huge, false
+	for _, l_Index in ipairs(m_NavZones:PointsAround(s_Mesh, p_Near, COVER_SEARCH)) do
+		local s_Point = s_Mesh.Points[l_Index]
+		local s_Taken = self.m_CoverTaken[l_Index]
+		local s_Free = s_Taken == nil or s_Taken.Bot == p_PlayerId or s_Taken.Until < p_Now
+		local s_Masked = (s_Point.CoverLow or 0) | (s_Point.CoverHigh or 0)
+		if s_Free and (s_Masked ~= 0 or (s_Point.Cover or 0) > 0) and math.abs(s_Point.Y - p_Near.y) < 3.0 then
+			local s_D = flat(s_Point.X, s_Point.Z, p_Near)
+			local s_ToEnemy = flat(s_Point.X, s_Point.Z, p_Enemy)
+			if s_D <= COVER_SEARCH and s_ToEnemy > 6.0 and s_ToEnemy <= flat(p_Near.x, p_Near.z, p_Enemy) + 6.0 then
+				local s_High = m_NavZones:CoveredFrom(s_Point, p_Enemy, true)
+				local s_Low = not s_High and m_NavZones:CoveredFrom(s_Point, p_Enemy, false)
+				local s_Score = (s_High and 40 or (s_Low and 25 or 0)) + (s_Point.Cover or 0) - s_D * 1.5
+				if s_Masked ~= 0 and not s_High and not s_Low then s_Score = s_Score - 30 end -- its walls face the wrong way
+				if s_Score > s_BestScore then s_Best, s_BestScore, s_BestLow = l_Index, s_Score, s_Low end
+			end
+		end
+	end
+	if s_Best == nil then return nil, false end
+	self.m_CoverTaken[s_Best] = { Bot = p_PlayerId, Until = p_Now + COVER_HOLD }
+	local s_Point = s_Mesh.Points[s_Best]
+	return Vec3(s_Point.X, s_Point.Y, s_Point.Z), s_BestLow
+end
+
+---Covering fire (kind 'fire'): the bot shoots at a player for a few seconds, its movement command stays as it is.
+function BotCommands:_StartFire(p_Command, p_Bots, p_Now)
+	local s_Target = PlayerManager:GetPlayerById(math.tointeger(tonumber(p_Command.at) or -1) or -1)
+	if s_Target == nil or s_Target.soldier == nil then return _Status(_Id(p_Command.id), 'failed', 'nobody alive to fire at') end
+	local s_Count = 0
+	for _, l_Bot in ipairs(p_Bots) do
+		if l_Bot:ShootAt(s_Target, true) then
+			self.m_Fire[l_Bot.m_Player.id] = { Bot = l_Bot, Target = s_Target,
+				Until = p_Now + math.min(FIRE_MAX, math.max(1.0, tonumber(p_Command.seconds) or 5.0)) }
+			s_Count = s_Count + 1
+		end
+	end
+	return _Status(_Id(p_Command.id), s_Count > 0 and 'done' or 'failed', s_Count .. ' bots firing')
 end
 
 local VEHICLE_ATTACH = 25.0   -- metres: the drivable ground must begin this close to the vehicle
@@ -460,6 +522,8 @@ function BotCommands:_Start(p_Command)
 		return _Status(s_Id, 'failed', s_Why)
 	end
 
+	if p_Command.kind == 'fire' then return self:_StartFire(p_Command, s_Bots, m_Utilities:GetTime()) end
+
 	-- a bot carries one command: take these bots out of whatever command they had
 	local s_Taken = {}
 	for _, l_Bot in ipairs(s_Bots) do s_Taken[l_Bot] = true end
@@ -519,12 +583,20 @@ function BotCommands:_Start(p_Command)
 
 	local s_Now = m_Utilities:GetTime()
 	local s_State = { Id = s_Id, Kind = p_Command.kind, Bots = {}, Started = s_Now, Quiet = p_Command.quiet == true }
+	local s_Options = p_Command.manoeuvre and { Manoeuvre = true, MovePinned = p_Command.pinned == true } or nil
+	local s_Cover = type(p_Command.cover) == 'table' and p_Command.cover.x ~= nil and p_Command.cover or nil
 	local s_Failures = {}
 	local s_ShortNote = nil
 	for l_Index, l_Bot in ipairs(s_Bots) do
 		local s_Angle = (l_Index - 1) / #s_Bots * 2 * math.pi
 		local s_End = s_Centre
 		if #s_Bots > 1 then s_End = s_Centre + Vec3(math.cos(s_Angle) * SPREAD, 0, math.sin(s_Angle) * SPREAD) end
+		local s_Low = false
+		if s_Cover ~= nil then
+			local s_Spot
+			s_Spot, s_Low = self:_CoverNear(l_Bot.m_Player.id, s_End, s_Cover, s_Now)
+			s_End = s_Spot or s_End
+		end
 		local s_Points, s_Reach, s_Note
 		if p_Command.direct then
 			s_Points, s_Reach = { { SpeedMode = BotMoveSpeeds.Sprint, Position = s_End } }, s_End
@@ -534,11 +606,13 @@ function BotCommands:_Start(p_Command)
 		if s_Points == nil then
 			s_Failures[#s_Failures + 1] = s_Reach -- the reason
 		else
-			_Command(l_Bot, s_Id, s_Points)
+			-- low cover hides a crouching soldier only: the last stretch into it crouched
+			if s_Low and #s_Points > 0 then s_Points[#s_Points].SpeedMode = BotMoveSpeeds.SlowCrouch end
+			_Command(l_Bot, s_Id, s_Points, s_Options)
 			local s_Here = l_Bot.m_Player.soldier.worldTransform.trans:Clone()
 			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Target = s_End,
 				Waypoint = s_Points[1], BestDistance = s_Points[1] and s_Here:Distance(s_Points[1].Position),
-				AnchorTime = s_Now, Reroutes = 0, Flat = s_Flat }
+				AnchorTime = s_Now, Reroutes = 0, Flat = s_Flat, Options = s_Options }
 			s_ShortNote = s_ShortNote or s_Note
 		end
 	end
@@ -564,6 +638,8 @@ end
 
 function BotCommands:OnLevelDestroy()
 	self.m_Commands = {}
+	self.m_CoverTaken = {}
+	self.m_Fire = {}
 end
 
 -- ─── Progress (PluginManager notify, every bot-manager update) ─────────────
@@ -631,6 +707,14 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 	if s_Now < self.m_NextUpdate then return end
 	self.m_NextUpdate = s_Now + UPDATE_INTERVAL
 
+	-- covering fire runs out: the bot lets go of a target it still has from the command
+	for l_Id, l_Fire in pairs(self.m_Fire or {}) do
+		if s_Now >= l_Fire.Until or l_Fire.Bot._ShootPlayer ~= l_Fire.Target then
+			self.m_Fire[l_Id] = nil
+			if l_Fire.Bot._ShootPlayer ~= nil and l_Fire.Bot._ShootPlayer == l_Fire.Target then l_Fire.Bot:AbortAttack() end
+		end
+	end
+
 	for l_Id, l_State in pairs(self.m_Commands) do
 		local s_Walking, s_Arrived, s_Lost, s_Stuck = 0, 0, 0, 0
 		for _, l_Entry in ipairs(l_State.Bots) do
@@ -684,7 +768,7 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 						s_Points = _Route(s_Bot, l_Entry.Target or l_Entry.End, l_Entry.Flat)
 					end
 					if s_Points ~= nil then
-						_Command(s_Bot, l_Id, s_Points)
+						_Command(s_Bot, l_Id, s_Points, l_Entry.Options)
 						l_Entry.Waypoint, l_Entry.BestDistance, l_Entry.AnchorTime = nil, nil, s_Now
 						s_Walking = s_Walking + 1
 						m_Logger:Write(string.format('command %s: %s stuck, rerouted (%d)', tostring(l_Id),
