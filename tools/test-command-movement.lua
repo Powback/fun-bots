@@ -68,6 +68,16 @@ assert(bot._TargetPoint==points[1], 'cut across a distant mesh corner')
 transform.trans=Vec3(4.1,0,0)
 bot:UpdateTargetMovement()
 assert(bot._TargetPoint==points[2], 'missed a genuine corner pass')
+-- a teammate in the way (bots jammed in a corridor): wait, no penalty on the connection, no way round
+local mates = {bot.m_Player, {soldier={worldTransform={trans=Vec3(1.2,0,0)}}}}
+PlayerManager = {GetPlayersByTeam=function() return mates end}
+local queued={Bot=bot,End=goal,AnchorTime=0,Reroutes=0}
+executor.m_Commands[1]={Bots={queued},Started=0}
+transform.trans=Vec3(0,0,0)
+for i=0,30 do now=i; executor:OnBotManagerPreUpdate(0.25) end
+assert(blocked==0 and queued.Reroutes==0 and queued.Crowd==3, 'a crowd taken for a blocked connection')
+mates[2]=nil
+now, executor.m_NextUpdate = 0, 0
 local entry={Bot=bot,End=goal,AnchorTime=0,Reroutes=0}
 executor.m_Commands[1]={Bots={entry},Started=0}
 for i=0,9 do

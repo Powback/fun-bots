@@ -56,6 +56,9 @@ local STUCK_TIME = 8.0        -- seconds without 1 m of progress: the connection
 local MAX_REROUTES = 3        -- times a bot is routed around a blocked connection before it holds where it got to
 local COMMAND_TIMEOUT = 240.0 -- seconds before a command is reported with whatever arrived
 
+local CROWD_WAITS = 5         -- times STUCK_TIME a bot waits behind teammates before its connection counts as blocked
+local CROWD_RANGE = 1.5       -- metres: a teammate this close in the bot's direction is in its way
+
 local COVER_SEARCH = 16.0     -- metres around the target of a `cover` command searched for a cover point
 local COVER_HOLD = 20.0       -- seconds a cover point stays with the bot sent to it
 local FIRE_MAX = 15.0         -- seconds of covering fire at most
@@ -343,6 +346,24 @@ function BotCommands:_StartFire(p_Command, p_Bots, p_Now)
 	return _Status(_Id(p_Command.id), s_Count > 0 and 'done' or 'failed', s_Count .. ' bots firing')
 end
 
+---Does a teammate on foot stand right in front of the bot on its way to p_Next? On XP1_001 21 bots of three squads jammed
+---in a corridor one soldier wide: each took the jam for a blocked connection, was routed back the other way into those
+---behind it, and nobody got out for the rest of the round.
+local function _MateAhead(p_Bot, p_Here, p_Next)
+	local s_X, s_Z = p_Next.x - p_Here.x, p_Next.z - p_Here.z
+	local s_Way = math.sqrt(s_X * s_X + s_Z * s_Z)
+	if s_Way < 0.01 then return false end
+	for _, l_Player in pairs(PlayerManager:GetPlayersByTeam(p_Bot.m_Player.teamId)) do
+		if l_Player ~= p_Bot.m_Player and l_Player.soldier ~= nil then
+			local s_Pos = l_Player.soldier.worldTransform.trans
+			local s_Dx, s_Dz = s_Pos.x - p_Here.x, s_Pos.z - p_Here.z
+			local s_D = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
+			if s_D <= CROWD_RANGE and math.abs(s_Pos.y - p_Here.y) < 1.5 and s_Dx * s_X + s_Dz * s_Z > 0.3 * s_D * s_Way then return true end
+		end
+	end
+	return false
+end
+
 local VEHICLE_ATTACH = 25.0   -- metres: the drivable ground must begin this close to the vehicle
 local VEHICLE_HULL = 3.5     -- metres from the vehicle's origin the clear-line check starts (outside its own hull)
 local VEHICLE_ATTACH_GRADE = 0.3 -- the first point may not be further up than this per metre
@@ -617,7 +638,7 @@ function BotCommands:_Start(p_Command)
 			local s_Here = l_Bot.m_Player.soldier.worldTransform.trans:Clone()
 			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Target = s_End,
 				Waypoint = s_Points[1], BestDistance = s_Points[1] and s_Here:Distance(s_Points[1].Position),
-				AnchorTime = s_Now, Reroutes = 0, Flat = s_Flat, Options = s_Options }
+				AnchorTime = s_Now, Reroutes = 0, Crowd = 0, Flat = s_Flat, Options = s_Options }
 			s_ShortNote = s_ShortNote or s_Note
 		end
 	end
@@ -758,6 +779,12 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 				elseif s_Next and (s_Next ~= l_Entry.Waypoint or s_Distance <= l_Entry.BestDistance - 1.0) then
 					-- Circling and strafing can move a metre without advancing along the route.
 					l_Entry.Waypoint, l_Entry.BestDistance, l_Entry.AnchorTime = s_Next, s_Distance, s_Now
+					s_Walking = s_Walking + 1
+				elseif s_Next ~= nil and s_Now - l_Entry.AnchorTime > STUCK_TIME and (l_Entry.Crowd or 0) < CROWD_WAITS
+					and _MateAhead(s_Bot, s_Here, s_Next.Position) then
+					-- the way is free but for others of the team: no penalty on the connection, no way round
+					l_Entry.Crowd = (l_Entry.Crowd or 0) + 1
+					l_Entry.AnchorTime = s_Now
 					s_Walking = s_Walking + 1
 				elseif not s_Next or s_Now - l_Entry.AnchorTime > STUCK_TIME then
 					-- No progress on this connection: give it up for everyone (penalty, removed once NavDynamic's
