@@ -87,4 +87,13 @@ for i=0,9 do
 end
 assert(blocked==1 and entry.Reroutes==1, 'sideways oscillation kept a blocked edge alive')
 assert(bot._FollowWayPoints~=points and bot._RemoteWalk.ManagedRoute)
+-- arrived: 3 m from the end, or as near as the command asks
+local close={Bot=bot,End=goal,AnchorTime=20,Reroutes=0,Near=1.5}
+executor.m_Commands={[2]={Bots={close},Started=20}}
+bot._RemoteWalk={CommandId='cmd2',ManagedRoute=true}
+bot._FollowWayPoints={{Position=goal}}
+now=20; transform.trans=Vec3(17.5,0,0); executor:OnBotManagerPreUpdate(0.25)
+assert(not close.Arrived, 'stopped 2.5 m short of a point it has to get to')
+now=21; transform.trans=Vec3(18.8,0,0); executor:OnBotManagerPreUpdate(0.25)
+assert(close.Arrived)
 print('PASS: Commander mesh approach, obstacle ownership and reroute on oscillation')

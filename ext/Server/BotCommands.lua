@@ -16,6 +16,7 @@ BotCommands = class('BotCommands')
 --          direct = true: no nav-mesh route, the bots go straight to the point (a few metres, open ground: a
 --                  formation slot next to a leader); stuck, they are routed over the mesh after all
 --          quiet = true: no log line for the command (a sender that re-issues many small ones)
+--          near = metres (1 to 3, default 3): how close to the point the bot has arrived
 --          manoeuvre = true: the bot keeps moving and fires on the move instead of stopping to fight
 --          pinned = true: with manoeuvre, it moves on even while pinned by suppression (a move to cover)
 --          cover = { x, y, z }: an enemy's position. The bot goes to the cover from there nearest to the target
@@ -611,6 +612,7 @@ function BotCommands:_Start(p_Command)
 	local s_State = { Id = s_Id, Kind = p_Command.kind, Bots = {}, Started = s_Now, Quiet = p_Command.quiet == true }
 	local s_Options = p_Command.manoeuvre and { Manoeuvre = true, MovePinned = p_Command.pinned == true } or nil
 	local s_Cover = type(p_Command.cover) == 'table' and p_Command.cover.x ~= nil and p_Command.cover or nil
+	local s_Near = tonumber(p_Command.near) and math.min(END_RANGE, math.max(1.0, tonumber(p_Command.near))) or nil
 	local s_Failures = {}
 	local s_ShortNote = nil
 	for l_Index, l_Bot in ipairs(s_Bots) do
@@ -638,7 +640,7 @@ function BotCommands:_Start(p_Command)
 			local s_Here = l_Bot.m_Player.soldier.worldTransform.trans:Clone()
 			s_State.Bots[#s_State.Bots + 1] = { Bot = l_Bot, End = s_Reach, Target = s_End,
 				Waypoint = s_Points[1], BestDistance = s_Points[1] and s_Here:Distance(s_Points[1].Position),
-				AnchorTime = s_Now, Reroutes = 0, Crowd = 0, Flat = s_Flat, Options = s_Options }
+				AnchorTime = s_Now, Reroutes = 0, Crowd = 0, Near = s_Near, Flat = s_Flat, Options = s_Options }
 			s_ShortNote = s_ShortNote or s_Note
 		end
 	end
@@ -772,7 +774,7 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 				local s_Next = s_Bot._FollowWayPoints[1]
 				local s_Distance = s_Next and s_Here:Distance(s_Next.Position)
 				local s_MapDistance = math.sqrt((s_Here.x - l_Entry.End.x) ^ 2 + (s_Here.z - l_Entry.End.z) ^ 2)
-				if s_MapDistance <= END_RANGE then
+				if s_MapDistance <= (l_Entry.Near or END_RANGE) then
 					l_Entry.Arrived = true
 					s_Bot._FollowWayPoints = {} -- hold the spot
 					s_Arrived = s_Arrived + 1
