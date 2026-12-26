@@ -38,6 +38,7 @@ bot.m_Input = nil
 bot.m_ActiveWeapon = { type = WeaponTypes.Rocket }
 assert(check(at(48, 0, 5), { 50, 0, 0 }), 'a mate next to the target of a rocket')
 assert(not check(at(30, 0, 9), { 50, 0, 0 }), 'nobody near it')
+assert(check(at(2, 0, 0.9), { 50, 0, 0 }), 'at the shoulder of the man in front')
 assert(check(at(-30, 0, 9), { 9, 0, 0 }), 'a rocket at 9 m')
 bot.m_ActiveWeapon = { type = WeaponTypes.Assault }
 assert(not check(at(48, 0, 5), { 50, 0, 0 }), 'a rifle there')
