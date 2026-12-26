@@ -12,15 +12,11 @@ function EbxEditUtils:__init()
 end
 
 -- Returns two values <value>,<status>
--- <value>: The found instance as a typed object and made writable.
+-- <value>: The found instance as a typed object, to read from.
 -- <status>: Boolean true if valid, string with message if failed.
-function EbxEditUtils:GetWritableInstance(p_ResourcePathOrGUIDOrContainer)
+function EbxEditUtils:GetInstance(p_ResourcePathOrGUIDOrContainer)
 	if type(p_ResourcePathOrGUIDOrContainer) == 'userdata' and p_ResourcePathOrGUIDOrContainer.typeInfo ~= nil then
 		local s_ReturnInstance = _G[p_ResourcePathOrGUIDOrContainer.typeInfo.name](p_ResourcePathOrGUIDOrContainer)
-
-		if s_ReturnInstance.MakeWritable ~= nil then
-			s_ReturnInstance:MakeWritable()
-		end
 
 		return s_ReturnInstance, true
 	end
@@ -41,19 +37,15 @@ function EbxEditUtils:GetWritableInstance(p_ResourcePathOrGUIDOrContainer)
 
 	local s_WorkingInstance = _G[s_Instance.typeInfo.name](s_Instance)
 
-	if s_WorkingInstance.MakeWritable ~= nil then
-		s_WorkingInstance:MakeWritable()
-	end
-
 	return s_WorkingInstance, true
 end
 
 -- Returns three values <workingInstance>,<valid>
--- <workingInstance>: The found instance as a typed object and made writable.
+-- <workingInstance>: The found instance as a typed object, to read from.
 -- <valid>: The given values were valid.
-function EbxEditUtils:GetWritableContainer(p_Instance, p_ContainerPath)
+function EbxEditUtils:GetContainer(p_Instance, p_ContainerPath)
 	local s_PropertyName = nil
-	local s_WorkingInstance = self:GetWritableInstance(p_Instance)
+	local s_WorkingInstance = self:GetInstance(p_Instance)
 	local s_WorkingPath = self:GetValidPath(p_ContainerPath)
 	local s_Valid = false
 
@@ -68,10 +60,6 @@ function EbxEditUtils:GetWritableContainer(p_Instance, p_ContainerPath)
 			if i == #s_WorkingPath then
 				-- Safety cast.
 				s_WorkingInstance = _G[s_WorkingInstance.typeInfo.name](s_WorkingInstance)
-
-				if s_WorkingInstance.MakeWritable ~= nil then
-					s_WorkingInstance:MakeWritable()
-				end
 
 				return s_WorkingInstance, true
 			end

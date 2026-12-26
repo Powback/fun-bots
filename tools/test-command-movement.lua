@@ -27,9 +27,11 @@ local nav = {
 }
 package.loaded.NavZones = nav
 package.loaded['__shared/Utilities'] = { GetTime=function() return now end }
-for _,name in ipairs({'BotManager','Vehicles','PluginManager','NavRoutes','NodeCollection','PathSwitcher','Debug/DebugBridge'}) do
+for _,name in ipairs({'BotManager','JamFlow','Vehicles','PluginManager','NavRoutes','NodeCollection','PathSwitcher','Debug/DebugBridge'}) do
 	package.loaded[name] = {}
 end
+package.loaded.BotManager.GetBots = function() return {} end
+package.loaded.JamFlow = { Costs = function() end, Report = function() end, IsAgainst = function() return false end }
 package.loaded.NavRoutes.Danger = function(_, seed, team) return seed == 7 and team == 2 and danger or nil end
 PlayerManager = { GetPlayers = function() return {} end }
 Bot, g_BotCommands = class(), {}

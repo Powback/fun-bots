@@ -51,6 +51,7 @@ local nav = {
 }
 package.preload['NavZones'] = function() return nav end
 g_BotCommands = {} -- skip the constructor
+package.loaded.JamFlow = { Costs = function() end, Report = function() end, IsAgainst = function() return false end }
 package.loaded.VehicleCommands = setmetatable({}, { __index = function() return function() end end })
 dofile(HERE .. '/ext/Server/BotCommands.lua')
 local executor = setmetatable({}, BotCommands)
@@ -85,6 +86,11 @@ MESH.Points[5] = { X = 20, Y = 160, Z = -10 }
 MESH.Part[5] = 1
 pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))
 assert(pts and pts[1].Position.x == 20 and pts[1].Position.z == -10, 'blocked point ahead skipped for the clear one: ' .. tostring(pts and pts[1].Position.x))
+-- the clear one lies behind a barrier it got stuck at: another start, if there is one
+package.loaded.VehicleCommands.WreckDanger = function() return { [5] = 1000 } end
+pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))
+assert(pts and pts[1].Position.x ~= 20, 'not from the far side of the barrier')
+package.loaded.VehicleCommands.WreckDanger = nil
 -- every candidate blocked: the closest point, as before
 RaycastManager = { CollisionRaycast = function(_, a, b) return { { position = b } } end }
 pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))

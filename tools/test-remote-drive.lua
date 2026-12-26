@@ -25,7 +25,11 @@ PlayerManager = { GetPlayers = function() return players end }
 local velocity = { x = 0, y = 0, z = 0 }
 PhysicsEntity = function() return { velocity = velocity } end
 local noseHits = {}
-RaycastManager = { CollisionRaycast = function() return noseHits end }
+local drop = false -- a ray straight down: is there ground?
+RaycastManager = { CollisionRaycast = function(_, a, c)
+	if a.x == c.x and a.z == c.z then return drop and {} or { { position = c } } end
+	return noseHits
+end }
 RayCastFlags = { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 4 }
 for _, m in ipairs({ 'Vehicles', 'NodeCollection', '__shared/Utilities', 'PathSwitcher', 'BotManager', 'GameDirector', 'Globals', 'NavZones', 'PluginManager' }) do
 	package.preload[m] = function() return setmetatable({}, { __index = function() return function() end end }) end
@@ -92,6 +96,19 @@ NOW = 155.5; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpe
 -- moving again clears the stall and the count
 velocity = { x = 0, y = 0, z = 5.0 }
 NOW = 158.0; vm:_UpdateRemoteDrive(b); assert(b._RemoteStallSince == nil and b._RemoteReversals == 0)
+-- never off a ramp: the ground falls away behind it, so it goes on forward (backing up it would not come up again)
+b = bot({ pt(0, 30), pt(0, 60) }); velocity = { x = 0, y = 0, z = 0.1 }
+NOW = 160.0; vm:_UpdateRemoteDrive(b); drop = true; NOW = 163.5; vm:_UpdateRemoteDrive(b); drop = false
+assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal and b._RemoteReverseUntil == nil, 'no ground behind: not backed up')
+-- nor over a teammate: it stands until he is gone
+b = bot({ pt(0, 30), pt(0, 60) }); b.m_Player.teamId = 1
+players = { { teamId = 1, id = 9, soldier = { worldTransform = { trans = Vec3(1, 0, -7) } } } }
+NOW = 170.0; vm:_UpdateRemoteDrive(b); NOW = 173.5; vm:_UpdateRemoteDrive(b)
+assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal and b._RemoteSpeedCap == 0.0 and b._RemoteBehind == 'mate', 'a teammate behind: stands')
+players = {}
+NOW = 174.0; vm:_UpdateRemoteDrive(b); NOW = 177.5; vm:_UpdateRemoteDrive(b)
+assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards, 'he is gone: backs up')
+velocity = { x = 0, y = 0, z = 5.0 }
 -- the way goes on beside the vehicle (86 degrees): it stops, backs up until that lies ahead, then drives
 local c = bot({ pt(30, 2), pt(60, 2) })
 NOW = 200.0; vm:_UpdateRemoteDrive(c); assert(c._RemoteSpeedCap == 0.0 and c._RemoteReverseUntil == nil, 'stops first')
@@ -158,6 +175,16 @@ velocity = { x = 0, y = 0, z = 14.0 }
 mate.soldier.worldTransform.trans = Vec3(0.5, 0, 20)
 local y4 = bot({ pt(0, 60), pt(0, 90) }); y4.m_Player.teamId = 1
 NOW = 730.0; vm:_UpdateRemoteDrive(y4); assert(y4._RemoteSpeedCap == 0.0, 'fast: teammate 20 m ahead, brake, got ' .. tostring(y4._RemoteSpeedCap))
+-- behind a bend: beside the nose, on the route
+mate.soldier.worldTransform.trans = Vec3(5, 0, 10); velocity = { x = 0, y = 0, z = 10.0 }
+local y5 = bot({ pt(0, 10), pt(30, 10) }); y5.m_Player.teamId = 1
+NOW = 740.0; vm:_UpdateRemoteDrive(y5); assert(y5._RemoteSpeedCap == 0.0, 'teammate behind the bend, got ' .. tostring(y5._RemoteSpeedCap))
+-- runs across: 7 m beside the line now, on it when the vehicle comes; one who stands there is no reason to stop
+mate.soldier.worldTransform.trans = Vec3(8, 0, 14)
+local y6 = bot({ pt(0, 60), pt(0, 90) }); y6.m_Player.teamId = 1
+NOW = 741.0; vm:_UpdateRemoteDrive(y6); assert(y6._RemoteSpeedCap > 0.0, 'beside the road: drives on')
+mate.soldier.worldTransform.trans = Vec3(6.5, 0, 14)
+NOW = 741.3; vm:_UpdateRemoteDrive(y6); assert(y6._RemoteSpeedCap == 0.0, 'runs onto the road: brakes')
 velocity = { x = 0, y = 0, z = 6.0 }
 mate.soldier.worldTransform.trans = Vec3(0.5, 0, 5)
 mate.teamId = 2
@@ -214,4 +241,18 @@ NOW = 507.0; vm:_UpdateRemoteDrive(f); assert(f._TargetPoint.Position.x == 12, '
 local g = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 0.2 }
 NOW = 600.0; vm:_UpdateRemoteDrive(g); NOW = 608.0; vm:_UpdateRemoteDrive(g)
 assert(g._TargetPoint.Position.x == 6, 'slow near a point is not circling')
+-- held at speed 0: neither throttle nor brake, the brake is the reverse gear; rolling on: brake
+do
+	local s_Input = {}
+	local h = bot({ pt(0, 30) })
+	EntryInputActionEnum.EIAThrottle, EntryInputActionEnum.EIABrake, VehicleTerrains.Air = 1, 2, 2
+	rawset(package.loaded.Vehicles, 'IsNotVehicleTerrain', function() return true end)
+	h.m_Player.soldier = { pose = CharacterPoseType.CharacterPoseType_Stand }
+	h._SetInput = function(_, k, v) s_Input[k] = v end
+	h.m_ActiveMoveMode, h.m_ActiveSpeedValue, h._RemoteSpeedCap, h._RemoteSpeed, h._BrakeTimer, h._VehicleWaitTimer = 2, BotMoveSpeeds.Normal, 0.0, 0.01, 0, 0
+	vm:UpdateSpeedOfMovementVehicle(0.05, h, false)
+	assert(s_Input[1] == 0.0 and s_Input[2] == 0.0, 'held: stands')
+	h._RemoteSpeed = 4.0; vm:UpdateSpeedOfMovementVehicle(0.05, h, false)
+	assert(s_Input[1] == 0.0 and s_Input[2] == 1.0, 'rolling: brakes')
+end
 print('PASS: remote drive passes points, skips a near off-nose point, backs up when stalled or when the point is behind, drops a circled point, brakes for corners, yields to teammates on foot, keeps to traffic rules')

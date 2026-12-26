@@ -26,6 +26,15 @@ local NARROW_EDGE = 2.0 -- rm21: 385 edges under 2.0 m incl. the RU bridge (1.7)
 local TIGHT_EDGE = 2.5
 -- metres added to a vehicle route for a turn through a junction kink the bake lists (it has a bypass)
 local TIGHT_TURN_PENALTY = 500.0
+-- metres added to a vehicle route for a connection the bake only guessed (edge element 5 = 1: a gap of up to 20 m between
+-- two pieces of drivable ground): one in three stuck vehicles on XP1_001 stood at one of them
+local PORTAL_COST = 150.0
+-- ... and for one through something only some classes break (a guardrail): it takes a run-up, seven armour drives ended there
+local RAM_COST = 300.0
+-- stuck this often in a guessed gap: closed for vehicles in this round. Many get through at the second try
+local GAP_TRIES = 3
+-- the bake measures no more room than this on it: the obstacle itself is in the way
+local RAM_CLEARANCE = 1.0
 local m_NodeCollection = require('NodeCollection')
 ---@type Logger
 local m_Logger = Logger('NavZones', Debug.Server.PATH)
@@ -343,8 +352,9 @@ end
 
 ---One mesh (points, edges, attach).
 ---@param p_Data table
+---@param p_Vehicle? boolean the mesh of the vehicles
 ---@return NavZone
-local function _ParseMesh(p_Data)
+local function _ParseMesh(p_Data, p_Vehicle)
 	---@type NavZone
 	local s_Mesh = {
 		Name = MESH_ROW,
@@ -440,16 +450,24 @@ local function _ParseMesh(p_Data)
 			-- the minimum lateral clearance along the edge (bake rm21+): under NARROW_EDGE one vehicle at a time
 			-- (a plugin's narrow-passage claims); the id is the edge's index in the file
 			local s_Clearance = tonumber(l_Edge[8])
+			local s_Unsure = nil -- so many times stuck here: there is no way through (VehicleCommands:WreckDanger)
+			if p_Vehicle then
+				if tonumber(l_Edge[5]) == 1 then s_Cost, s_Unsure = s_Cost + PORTAL_COST, GAP_TRIES end
+				if s_Mask ~= nil and s_OneWay == 0 and s_Clearance ~= nil and s_Clearance < RAM_CLEARANCE then
+					-- no narrow passage: at walking pace the obstacle does not break
+					s_Cost, s_Clearance, s_Unsure = s_Cost + RAM_COST, nil, 1
+				end
+			end
 			-- keyed by the edge's two points, not its index: rm22 appends transport-only one-way copies of edges, and
 			-- a copy and its original are the same lane
 			local s_Narrow = (s_Clearance ~= nil and s_Clearance < NARROW_EDGE) and (math.min(s_A, s_B) .. ':' .. math.max(s_A, s_B)) or nil
 			-- tight (under TIGHT_EDGE): the driver holds the line and slows, without a one-at-a-time claim
 			local s_Tight = (s_Clearance ~= nil and s_Clearance < TIGHT_EDGE) or nil
 			table.insert(s_Mesh.Neighbours[s_A], { To = s_B, Cost = s_Cost, Corners = s_Corners, Jumps = s_Jumps, Penalty = 0.0,
-				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance })
+				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Unsure = s_Unsure })
 			table.insert(s_Mesh.Neighbours[s_B],
 				{ To = s_A, Cost = s_Cost, Corners = s_Reversed, Jumps = s_JumpsReversed, Penalty = 0.0,
-					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance })
+					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Unsure = s_Unsure })
 		end
 	end
 
@@ -572,7 +590,7 @@ function NavZones:_Build(p_Data)
 	-- is gone ("latent") and which placements carry each connection: NavDynamic switches them at runtime.
 	self._Dynamic = type(p_Data.dynamic) == 'table' and p_Data.dynamic or nil
 	if type(p_Data.vehicle) == 'table' then
-		local s_Vehicle = _ParseMesh(p_Data.vehicle)
+		local s_Vehicle = _ParseMesh(p_Data.vehicle, true)
 		if #s_Vehicle.Points > 0 then
 			self._VehicleMesh = s_Vehicle
 		end
@@ -1950,7 +1968,8 @@ end
 ---@return integer[]|nil points from p_From to p_To
 ---@return number cost of the way (with the spread)
 ---@param p_ClassBit integer|nil the vehicle class bit (vehicle mesh): masked edges without it are closed
-function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit)
+---@param p_EdgeCosts? table<integer, table<integer, number>> metres added per direction of a connection (JamFlow)
+function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit, p_EdgeCosts)
 	if p_From == p_To then
 		return { p_From }, 0.0
 	end
@@ -2001,6 +2020,9 @@ function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit)
 					end
 					if p_Danger ~= nil then
 						s_Cost = s_Cost + (p_Danger[s_To] or 0.0)
+					end
+					if p_EdgeCosts ~= nil and p_EdgeCosts[s_Current] ~= nil then
+						s_Cost = s_Cost + (p_EdgeCosts[s_Current][s_To] or 0.0)
 					end
 					if s_Cost < (s_Costs[s_To] or math.huge) then
 						s_Costs[s_To] = s_Cost

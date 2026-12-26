@@ -31,18 +31,22 @@ local NARROW_STALE = 5.0      -- seconds without a refresh after which a claim i
 local WRECK_COST = 500.0      -- added per mesh point within WRECK_RADIUS of a vehicle left stuck
 local WRECK_RADIUS = 8.0
 local WRECK_MOVED = 10.0      -- metres: somebody moved it, a vehicle again
+local STUCK_COST = 60.0       -- added per mesh point within STUCK_RADIUS of a place where a vehicle got stuck in this round
+local STUCK_RADIUS = 9.0
+local CLOSED_COST = 1000.0    -- added at both ends of a barrier or a guessed gap a vehicle got stuck at: there is no way through
 local PARKED_COST = 60.0      -- added per mesh point within PARKED_RADIUS of a vehicle that stands
 local PARKED_RADIUS = 6.0
 local PARKED_ROOM = 8.0       -- metres to the next wall: there is room to pass it (VehicleMovement steers round it)
 local ARMOUR_COST = 40.0      -- added for armour per mesh point that is tight or on a steep edge
 local ARMOUR_ROOM = 3.0       -- metres to the next wall: a tank's own half length
 local ARMOUR_SLOPE = 0.33     -- rise per metre
+local ASIDE_EVERY = 1.5       -- seconds between two calls to the soldiers in the way
 local PARKED_SPEED = 1.0      -- m/s: slower stands
 
 local NO_TRANSPORT = { 'heli', 'jet', 'plane', 'chopper', 'f35', 'a10', 'su25', 'ka60', 'mi28', 'ah1', 'uh1', 'boat', 'rhib',
 	'static', 'tow', 'kornet', 'mortar', 'aa' }
 
----@param p_Commands { Command: function, Carries: function, Status: function, Route: function } BotCommands' own helpers
+---@param p_Commands { Command: function, Carries: function, Status: function, Route: function, StepAside: function|nil } BotCommands' own helpers
 function VehicleCommands:Init(p_Commands)
 	self.m_Do = p_Commands
 	self:OnLevelDestroy()
@@ -52,6 +56,8 @@ function VehicleCommands:OnLevelDestroy()
 	self.m_Drives = {} -- command id -> drive
 	self.m_Claims = {} -- narrow edge -> { Vehicle = instanceId, At = time }
 	self.m_Wrecks = {} -- instanceId -> { Pos, Entity }
+	self.m_StuckAt = {} -- Vec3[]: a ramp on XP1_001 stopped jeeps and tanks alike, seven times in one round
+	self.m_StuckTimes = {} -- ... and how often
 	self.m_ArmourMesh, self.m_ArmourDanger = nil, nil
 end
 
@@ -151,6 +157,7 @@ end
 ---@return table<integer, number>|nil
 function VehicleCommands:WreckDanger(p_Mesh, p_Own)
 	local s_Danger = self:_ArmourDanger(p_Mesh, p_Own)
+	local s_Armour, s_Closed = s_Danger ~= nil, {}
 	for _, l_Pos in ipairs(self:Standing(p_Own)) do
 		for _, l_Index in ipairs(m_NavZones:PointsAround(p_Mesh, l_Pos, PARKED_RADIUS) or {}) do
 			local s_Point = p_Mesh.Points ~= nil and p_Mesh.Points[l_Index] or nil
@@ -160,6 +167,16 @@ function VehicleCommands:WreckDanger(p_Mesh, p_Own)
 			end
 		end
 	end
+	for l_Place, l_Pos in ipairs(self.m_StuckAt) do
+		for _, l_Index in ipairs(m_NavZones:PointsAround(p_Mesh, l_Pos, STUCK_RADIUS) or {}) do
+			s_Danger = s_Danger or {}
+			s_Danger[l_Index] = (s_Danger[l_Index] or 0) + STUCK_COST
+			for _, l_Edge in ipairs(p_Mesh.Neighbours ~= nil and p_Mesh.Neighbours[l_Index] or {}) do
+				if l_Edge.Unsure and (s_Armour or l_Edge.Mask == nil) and (self.m_StuckTimes[l_Place] or 1) >= l_Edge.Unsure then s_Closed[l_Index], s_Closed[l_Edge.To] = true, true end
+			end
+		end
+	end
+	for l_Index in pairs(s_Closed) do s_Danger[l_Index] = (s_Danger[l_Index] or 0) + CLOSED_COST end
 	for l_Id, l_Wreck in pairs(self.m_Wrecks) do
 		local s_Ok, s_Pos = pcall(function() return l_Wreck.Entity.transform.trans end)
 		if not s_Ok or s_Pos == nil or s_Pos:Distance(l_Wreck.Pos) > WRECK_MOVED then
@@ -278,6 +295,10 @@ function VehicleCommands:_Progress(p_Drive, p_Now)
 	local s_Vehicle, s_Seat = _Seat(s_Bot)
 	if s_Vehicle ~= p_Drive.Vehicle or s_Seat ~= 0 then return 'failed', 'no longer the driver' end
 	local s_Here = s_Vehicle.transform.trans
+	if (s_Bot._RemoteYieldBlocked or s_Bot._RemoteBehind == 'mate' and p_Now - (s_Bot._RemoteBehindAt or -10.0) < 1.0) and p_Now - (p_Drive.AsideAt or -10.0) > ASIDE_EVERY then
+		p_Drive.AsideAt = p_Now
+		if self.m_Do.StepAside ~= nil then self.m_Do.StepAside(s_Bot, s_Vehicle) end
+	end
 	if self:_Narrow(p_Drive, s_Here, p_Now) then return nil end
 	local s_Points = s_Bot._FollowWayPoints
 	if _Flat(s_Here, p_Drive.Reach) <= ARRIVED or (p_Drive.Near ~= nil and _Flat(s_Here, p_Drive.Target) <= p_Drive.Near) then
@@ -292,6 +313,13 @@ function VehicleCommands:_Progress(p_Drive, p_Now)
 	p_Drive.Moved = p_Drive.Moved or s_Here:Distance(p_Drive.Start) >= DRIVE_MOVED
 	if #s_Points > 0 and p_Now - p_Drive.ProgressAt <= ((p_Drive.Moved or p_Drive.Reroutes > 0) and DRIVE_STUCK or DRIVE_START) then return nil end
 	local s_Where = string.format('at (%.0f, %.0f, %.0f), %.0f m from the point', s_Here.x, s_Here.y, s_Here.z, _Flat(s_Here, p_Drive.Target))
+	local s_New = true
+	for l_Place, l_Pos in ipairs(self.m_StuckAt) do
+		if _Flat(l_Pos, s_Here) <= STUCK_RADIUS then
+			s_New, self.m_StuckTimes[l_Place] = false, (self.m_StuckTimes[l_Place] or 1) + 1
+		end
+	end
+	if s_New then self.m_StuckAt[#self.m_StuckAt + 1] = s_Here:Clone() end
 	if p_Drive.Reroutes < DRIVE_REROUTES then
 		p_Drive.Reroutes = p_Drive.Reroutes + 1
 		if self:_Route(p_Drive, p_Now) ~= nil then

@@ -81,9 +81,11 @@ truck.transform.trans = Vec3(10, 0, 0); vc:Update(101)
 for t = 102, 260 do truck.transform.trans = Vec3(10 + t % 2, 0, 0); vc:Update(t) end
 assert(statuses.d3[1] == 'failed' and statuses.d3[2]:find('stuck at') and routes == 3, tostring(statuses.d3[2]) .. routes)
 local danger = vc:WreckDanger({})
-assert(danger and (danger[10] or danger[11]) == 500)
+assert(danger and (danger[10] or danger[11]) >= 500)
 truck.transform.trans = Vec3(40, 0, 0)
-assert(vc:WreckDanger({}) == nil, 'moved: no wreck any more')
+danger = vc:WreckDanger({})
+assert((danger[10] or danger[11]) == 60 and danger[40] == nil, 'moved: no wreck any more, but a place to keep away from')
+vc.m_StuckAt = {}
 -- a vehicle that stands where the road is narrow costs the others a way round, not the vehicle itself and not on open
 -- ground, and not one that drives or a beacon
 local points = { [40] = { Clearance = 3.0, Y = 0 } }
@@ -103,6 +105,22 @@ local ground = { Points = { { X = 0, Y = 0, Z = 0, Clearance = 9 }, { X = 10, Y 
 local costs = vc:WreckDanger(ground, { instanceId = 99, name = 'T90' })
 assert(costs[1] == nil and costs[2] == 40 and costs[3] == 40 and costs[4] == 40, 'a tank')
 assert(vc:WreckDanger(ground, { instanceId = 98, name = 'Jeep' }) == nil, 'a jeep')
+-- stuck at a barrier, or often in a guessed gap: vehicles that would go through keep away from both its ends from then on
+local rail = { Points = { [10] = { X = 10, Y = 0, Z = 0, Clearance = 9 }, [40] = { X = 40, Y = 0, Z = 0, Clearance = 9 } },
+	Neighbours = { [10] = { { To = 40, Unsure = 1, Mask = 6 } }, [40] = { { To = 10, Unsure = 1, Mask = 6 } } } }
+vc.m_StuckAt, vc.m_StuckTimes = { Vec3(10, 0, 0) }, {}
+costs = vc:WreckDanger(rail, { instanceId = 99, name = 'T90' })
+assert(costs[10] == 1060 and costs[40] == 1000, 'both ends of the barrier: ' .. tostring(costs[10]) .. ' ' .. tostring(costs[40]))
+costs = vc:WreckDanger(rail, { instanceId = 98, name = 'Jeep' })
+assert(costs[10] == 60 and costs[40] == nil, 'a transport does not go through it anyway')
+rail.Neighbours = { [10] = { { To = 40, Unsure = 3 } }, [40] = { { To = 10, Unsure = 3 } } }
+assert(vc:WreckDanger(rail, { instanceId = 98, name = 'Jeep' })[40] == nil, 'a guessed gap: once is no proof')
+vc.m_StuckTimes = { 3 }
+assert(vc:WreckDanger(rail, { instanceId = 98, name = 'Jeep' })[40] == 1000, 'three times is')
+vc.m_StuckTimes = {}
+rail.Neighbours[10][1].Unsure, rail.Neighbours[40][1].Unsure = nil, nil
+assert(vc:WreckDanger(rail, { instanceId = 99, name = 'T90' })[40] == nil, 'no barrier there')
+vc.m_StuckAt = {}
 -- a narrow passage: the second vehicle parks its route behind the claim and drives on once the first is through
 local jeep, d = vehicle(8, 0, 'RM_Truck'), bot(5, 1)
 start('e7', d, { kind = 'enter', vehicle = 8 })
