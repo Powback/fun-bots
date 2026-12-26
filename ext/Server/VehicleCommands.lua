@@ -6,8 +6,8 @@ VehicleCommands = class('VehicleCommands')
 --   enter   { vehicle = the entity's instanceId }: take the first free seat (0, the driver, first). The bot has to
 --           stand at the vehicle (ENTER_RANGE). 'done' with the seat, or 'failed'.
 --   exit    get out. 'done'.
---   drive   { x, y, z }: the driver drives over the vehicle mesh to the drivable ground nearest to the point and stands
---           there. A driver without progress for DRIVE_STUCK routes again from where it is, DRIVE_REROUTES times.
+--   drive   { x, y, z, near }: the driver drives over the vehicle mesh to the drivable ground nearest to the point and
+--           stands there; with near, already that many metres from the point (armour that fires from a distance). A driver without progress for DRIVE_STUCK routes again from where it is, DRIVE_REROUTES times.
 --           'executing' with the route's length, then 'done' (arrived) or 'failed' (no route, stuck, lost the wheel).
 -- On the way: one vehicle at a time through a narrow passage (two transports once met on a one-lane bridge), and
 -- around vehicles left stuck on a road (every later one ran into them).
@@ -156,7 +156,8 @@ function VehicleCommands:Start(p_Command, p_Id, p_Bot, p_Now)
 			self.m_Do.Status(p_Id, 'failed', 'not a driver')
 			return true
 		end
-		local s_Drive = { Id = p_Id, Bot = p_Bot, Vehicle = s_Vehicle, Target = Vec3(p_Command.x, p_Command.y or 0, p_Command.z), Reroutes = 0 }
+		local s_Drive = { Id = p_Id, Bot = p_Bot, Vehicle = s_Vehicle, Target = Vec3(p_Command.x, p_Command.y or 0, p_Command.z), Reroutes = 0,
+			Near = tonumber(p_Command.near) }
 		local s_Points, s_Note = self:_Route(s_Drive, p_Now)
 		if s_Points == nil then
 			self.m_Do.Status(p_Id, 'failed', s_Note)
@@ -217,7 +218,7 @@ function VehicleCommands:_Progress(p_Drive, p_Now)
 	local s_Here = s_Vehicle.transform.trans
 	if self:_Narrow(p_Drive, s_Here, p_Now) then return nil end
 	local s_Points = s_Bot._FollowWayPoints
-	if _Flat(s_Here, p_Drive.Reach) <= ARRIVED then
+	if _Flat(s_Here, p_Drive.Reach) <= ARRIVED or (p_Drive.Near ~= nil and _Flat(s_Here, p_Drive.Target) <= p_Drive.Near) then
 		return 'done', string.format('%.0f m from the point', _Flat(s_Here, p_Drive.Target))
 	end
 	-- Progress is along the route (a point passed, or 3 m nearer to the next than ever), not displacement: a vehicle

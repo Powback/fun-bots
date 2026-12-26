@@ -65,6 +65,13 @@ truck.transform.trans = Vec3(90, 0, 0); vc:Update(30)
 assert(statuses.d2[1] == 'executing')
 truck.transform.trans = Vec3(190, 0, 0); a._FollowWayPoints = { a._FollowWayPoints[2] }; vc:Update(50)
 assert(statuses.d2[1] == 'done' and #a._FollowWayPoints == 0, 'arrived, stands')
+-- with near: already done that far from the point
+truck.transform.trans = Vec3(0, 0, 0)
+start('d2n', a, { kind = 'drive', x = 200, y = 0, z = 0, near = 110 }, 60)
+truck.transform.trans = Vec3(80, 0, 0); vc:Update(61)
+assert(statuses.d2n[1] == 'executing')
+truck.transform.trans = Vec3(92, 0, 0); vc:Update(62)
+assert(statuses.d2n[1] == 'done' and #a._FollowWayPoints == 0, 'stands off')
 -- stuck: moving to and fro is no progress; two new routes, then failed and the vehicle is a wreck to drive around
 truck.transform.trans = Vec3(0, 0, 0); routes = 0
 start('d3', a, { kind = 'drive', x = 200, y = 0, z = 0 }, 100)

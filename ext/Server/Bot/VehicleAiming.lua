@@ -142,7 +142,7 @@ function VehicleAiming:UpdateAimingVehicle(p_Bot, p_AdvancedAlgorithm, p_DeltaTi
 		s_BotY = s_Trans.y + s_Left.y * s_OffX + s_Up.y * s_OffY + s_Forward.y * s_OffZ
 		s_BotZ = s_Trans.z + s_Left.z * s_OffX + s_Up.z * s_OffY + s_Forward.z * s_OffZ
 	else
-		local s_Trans = s_Soldier.worldTransform.trans
+		local s_Trans = m_Utilities:GetSeatedPosition(s_Player)
 		s_BotX = s_Trans.x
 		s_BotY = s_Trans.y + m_Utilities:getTargetHeight(s_Soldier, false, false)
 		s_BotZ = s_Trans.z
@@ -153,7 +153,8 @@ function VehicleAiming:UpdateAimingVehicle(p_Bot, p_AdvancedAlgorithm, p_DeltaTi
 		local s_Trans = s_ShootPlayer.controlledControllable.transform.trans
 		s_TargetX, s_TargetY, s_TargetZ = s_Trans.x, s_Trans.y, s_Trans.z
 	else
-		local s_Trans = s_TargetSoldier.worldTransform.trans
+		local s_Trans = p_Bot._ShootPlayerVehicleType == VehicleTypes.NoVehicle and s_TargetSoldier.worldTransform.trans
+			or m_Utilities:GetSeatedPosition(s_ShootPlayer)
 		s_TargetX, s_TargetZ = s_Trans.x, s_Trans.z
 		if s_EntryId == 0 and p_Bot._ShootPlayerVehicleType == VehicleTypes.NoVehicle and
 			p_Bot._ActiveVehicleWeaponSlot == 1 then

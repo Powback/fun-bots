@@ -119,7 +119,8 @@ local function _DefaultAimingAction(p_Bot, p_BotSoldier, p_DeltaTime)
 			s_AimForHead = Config.AimForHead
 		end
 
-		local s_TargetTrans = s_TargetSoldier.worldTransform.trans
+		local s_TargetTrans = p_Bot._ShootPlayerVehicleType == VehicleTypes.NoVehicle and s_TargetSoldier.worldTransform.trans
+			or m_Utilities:GetSeatedPosition(s_ShootPlayer)
 		s_TargetX = s_TargetTrans.x
 		s_TargetY = s_TargetTrans.y + m_Utilities:getTargetHeight(s_TargetSoldier, true, s_AimForHead)
 		s_TargetZ = s_TargetTrans.z
