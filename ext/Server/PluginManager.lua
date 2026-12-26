@@ -22,11 +22,13 @@ PluginManager = class('PluginManager')
 --      FunBots:BotState           (rows)                      BotStatePublisher, while BotStateMode is on: per bot
 --                                                             its state, how it moves (follow/command/path/vehicle),
 --                                                             whom it follows, way-points left, speed mode, speed,
---                                                             shoot target, stuck time (the fields are listed there)
+--                                                             shoot target, suppression, stuck time (the fields are listed there)
 --
 --    mod -> fun-bots
---      FunBots:Command            (command)                   move/hold/release/follow a squad or bot (BotCommands;
---                                                             the command table and its options are listed there)
+--      FunBots:Command            (command)                   move (to cover, firing on the move)/hold/release/follow/
+--                                                             covering fire of a squad or bot; enter/exit/drive a vehicle
+--                                                             (BotCommands, VehicleCommands: the command table and
+--                                                             its options are listed there)
 --      FunBots:CommandCancel      (id)
 --      FunBots:SpawnExternally    (owner, seconds)            for that long, new bot soldiers come from the mod:
 --                                                             fun-bots creates the bot, sends SpawnRequested and
@@ -35,6 +37,9 @@ PluginManager = class('PluginManager')
 --      FunBots:SpawnResult        (playerId, ok, text)        the mod's answer to SpawnRequested; ok: fun-bots
 --                                                             reads the real weapons back (launcher slot, gadgets)
 --      FunBots:WeaponAliases      (table)                     asset leaf -> fun-bots weapon name, for that read
+--      FunBots:VehicleSeats       (name, seats)               a mod that changes who sits where: seats[i] is the
+--                                                             stock seat (1 = the driver) whose gun seat i has now,
+--                                                             0: none. name = the vehicle's key in VehicleData
 --      FunBots:DebugMode          (routes, targets)           BotDebugPublisher on/off (renew every few seconds)
 --      FunBots:BotStateMode       (seconds)                   BotState samples every that many s (0: off; renew
 --                                                             within 30 s)
@@ -290,6 +295,9 @@ function PluginManager:RegisterRemoteEvents()
 	Events:Subscribe('FunBots:SpawnResult', self, self.OnRemoteSpawnResult)
 	Events:Subscribe('FunBots:WeaponAliases', self, function(_, p_Aliases)
 		require('BotSpawner'):AddWeaponAliases(p_Aliases)
+	end)
+	Events:Subscribe('FunBots:VehicleSeats', self, function(_, p_Name, p_Seats)
+		require('Vehicles'):SetSeats(p_Name, p_Seats)
 	end)
 
 	-- A lease of another mod answers the spawn hook, and its spawn requests go out as events.

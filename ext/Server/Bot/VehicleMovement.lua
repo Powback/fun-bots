@@ -416,9 +416,14 @@ local REMOTE_DRIVE_TRAFFIC_SIDE = 3.0   -- ...and this near our line is traffic
 local REMOTE_DRIVE_FOLLOW_GAP = 7.0     -- metres: closer behind a vehicle than this, stop
 local REMOTE_DRIVE_PASS_SPEED = 4.0     -- m/s past oncoming or crossing traffic
 local REMOTE_DRIVE_DECEL = 4.0       -- m/s^2 assumed braking, for when to start braking before a corner
+local REMOTE_DRIVE_BEND = 9.0         -- metres of the line whose turns together are one bend
 local REMOTE_DRIVE_REACHED_NARROW = 1.5 -- on a narrow edge: reached only this close (and never skipped)
 -- Points looked ahead for one that is reached already.
 local REMOTE_DRIVE_LOOKAHEAD = 4
+local REMOTE_DRIVE_BODY = 1.2         -- metres: half a transport's width, kept off the walls beside the line
+local REMOTE_DRIVE_TURN_RADIUS = 6.5  -- metres: the tightest circle a transport drives (the bake plans with 6)
+local REMOTE_DRIVE_AIM_MIN = 4.0      -- metres ahead on the route line the driver steers for: in a tight place...
+local REMOTE_DRIVE_AIM_MAX = 10.0     -- ...and on an open road (by speed and room)
 local REMOTE_DRIVE_SKIP = 10.0        -- metres: a first point this near and off the nose is skipped for the next one
 local REMOTE_DRIVE_ORBIT = 8.0        -- metres: moving this near a point without reaching it...
 local REMOTE_DRIVE_ORBIT_TIME = 6.0   -- ...for this long is circling it
@@ -426,7 +431,13 @@ local REMOTE_DRIVE_HULL = 3.5        -- metres from the vehicle's origin a clear
 local REMOTE_DRIVE_STALL_SPEED = 0.8 -- m/s: slower than this with the throttle on counts as standing
 local REMOTE_DRIVE_STALL_TIME = 3.0  -- seconds standing before the vehicle backs up
 local REMOTE_DRIVE_REVERSE_MAX = 4.0 -- seconds of backing up at most per attempt
-local REMOTE_DRIVE_REVERSE_DONE_DOT = 0.5 -- the point is this far ahead (60 degrees): stop backing up
+local REMOTE_DRIVE_REVERSE_DONE_DOT = 0.87 -- the aim is this far ahead (30 degrees): stop backing up
+local REMOTE_DRIVE_TURN_DOT = 0.35    -- the aim farther off the nose than this (70 degrees) is not reached forward
+local REMOTE_DRIVE_REVERSE_TRY = 1.5  -- seconds of backing up without moving: something is behind
+local REMOTE_DRIVE_ARMOUR_TRY = 3.5   -- ... of armour: it changes gear first, and at 1.5 s it had not moved yet and gave up
+local REMOTE_DRIVE_ARMOUR_MAX = 7.0
+local REMOTE_DRIVE_ROUND_AHEAD = 18.0 -- metres: a vehicle that stands this near ahead on the line is driven round
+local REMOTE_DRIVE_FORWARD_TRY = 2.0  -- seconds forward at full lock after that (a turn in three moves)
 
 -- Traffic: every vehicle's position, heading and speed, scanned once per TRAFFIC_SCAN for all drivers.
 local m_Traffic = { At = -10.0, List = {} }
@@ -443,12 +454,98 @@ local function _Traffic(p_Now)
 			local s_T = s_C.transform
 			local s_V = PhysicsEntity(s_Entity).velocity
 			s_List[#s_List + 1] = { Id = s_Entity.instanceId, X = s_T.trans.x, Z = s_T.trans.z, Fx = s_T.forward.x, Fz = s_T.forward.z,
-				Speed = math.sqrt(s_V.x * s_V.x + s_V.z * s_V.z) }
+				Speed = math.sqrt(s_V.x * s_V.x + s_V.z * s_V.z), Seats = s_C.entryCount or 0 }
 			s_Entity = s_Iterator:Next()
 		end
 	end)
 	if s_Ok then m_Traffic.List = s_List end
 	return m_Traffic.List
+end
+
+---Where p_Here is along the line p_A -> p_B: metres from p_A (negative: before it) and metres beside it.
+local function _OnLine(p_A, p_B, p_Here)
+	local s_X, s_Z = p_B.x - p_A.x, p_B.z - p_A.z
+	local s_Length = math.sqrt(s_X * s_X + s_Z * s_Z)
+	local s_Hx, s_Hz = p_Here.x - p_A.x, p_Here.z - p_A.z
+	if s_Length < 0.01 then return 0.0, math.sqrt(s_Hx * s_Hx + s_Hz * s_Hz) end
+	return (s_Hx * s_X + s_Hz * s_Z) / s_Length, math.abs(s_Hx * s_Z - s_Hz * s_X) / s_Length
+end
+
+---The point on the route line to steer for, p_Distance ahead of the place on it nearest to the vehicle. Steering for the
+---next corner instead cuts across the line, and in a passage with 2 m of room that is into the wall.
+local function _AimPoint(p_From, p_Points, p_Here, p_Distance)
+	local s_A, s_B = p_From, p_Points[1].Position
+	local s_Length = math.sqrt((s_B.x - s_A.x) ^ 2 + (s_B.z - s_A.z) ^ 2)
+	local s_Left = math.max(0.0, math.min(s_Length, (_OnLine(s_A, s_B, p_Here)))) + p_Distance
+	local s_Index = 1
+	while s_Left > s_Length and p_Points[s_Index + 1] ~= nil do
+		s_Left = s_Left - s_Length
+		s_Index = s_Index + 1
+		s_A, s_B = s_B, p_Points[s_Index].Position
+		s_Length = math.sqrt((s_B.x - s_A.x) ^ 2 + (s_B.z - s_A.z) ^ 2)
+	end
+	local s_Part = s_Length > 0.01 and math.min(1.0, s_Left / s_Length) or 1.0
+	return Vec3(s_A.x + (s_B.x - s_A.x) * s_Part, s_A.y + (s_B.y - s_A.y) * s_Part, s_A.z + (s_B.z - s_A.z) * s_Part)
+end
+
+---The aim moved beside a vehicle that stands on the line ahead (left at the end of a ride, or a tank in position): as
+---far as the two hulls need, to the side with more way, when the road has the room for it.
+local function _RoundParked(p_Aim, p_Here, p_MyId, p_HalfWidth, p_Room, p_List)
+	local s_X, s_Z = p_Aim.x - p_Here.x, p_Aim.z - p_Here.z
+	local s_Length = math.sqrt(s_X * s_X + s_Z * s_Z)
+	if s_Length < 1.0 then return p_Aim end
+	s_X, s_Z = s_X / s_Length, s_Z / s_Length
+	local s_Nearest, s_Shift = REMOTE_DRIVE_ROUND_AHEAD, nil
+	for _, l_V in ipairs(p_List) do
+		if l_V.Id ~= p_MyId and l_V.Speed <= 1.0 and l_V.Seats >= 2 then
+			local s_Dx, s_Dz = l_V.X - p_Here.x, l_V.Z - p_Here.z
+			local s_Ahead, s_Side = s_Dx * s_X + s_Dz * s_Z, s_Dz * s_X - s_Dx * s_Z
+			-- half of it across the line: 1.4 m seen from behind, 3.5 m from the side
+			local s_Cross = math.abs(l_V.Fz * s_X - l_V.Fx * s_Z)
+			local s_Need = p_HalfWidth + 0.7 + 1.4 + 2.1 * s_Cross - math.abs(s_Side)
+			if s_Ahead > 0.0 and s_Ahead < s_Nearest and s_Need > 0.0 then
+				s_Nearest, s_Shift = s_Ahead, s_Side > 0.0 and -s_Need or s_Need
+			end
+		end
+	end
+	if s_Shift == nil or math.abs(s_Shift) > p_Room - p_HalfWidth then return p_Aim end
+	return Vec3(p_Aim.x - s_Z * s_Shift, p_Aim.y, p_Aim.z + s_X * s_Shift)
+end
+
+---The speed now that still lets the vehicle brake for every bend within its braking distance. A bend is the turn of the
+---line over BEND_LENGTH metres: a baked curve is a row of points 3 m apart with 15 degrees each, and looking at the next
+---point only, a Humvee came down a hill into one at 14 m/s and slid into the river. Downhill the brakes do less.
+local function _BendSpeed(p_Points, p_Here, p_Speed)
+	local s_Reach = p_Speed * p_Speed / REMOTE_DRIVE_DECEL + 6.0
+	local s_X, s_Y, s_Z, s_Way = { p_Here.x }, { p_Here.y }, { p_Here.z }, { 0.0 }
+	for l_Index = 1, #p_Points do
+		local s_Position, s_N = p_Points[l_Index].Position, #s_X
+		local s_Step = math.sqrt((s_Position.x - s_X[s_N]) ^ 2 + (s_Position.z - s_Z[s_N]) ^ 2)
+		if s_Step > 0.5 then
+			s_X[s_N + 1], s_Y[s_N + 1], s_Z[s_N + 1], s_Way[s_N + 1] = s_Position.x, s_Position.y, s_Position.z, s_Way[s_N] + s_Step
+			if s_Way[s_N + 1] > s_Reach + REMOTE_DRIVE_BEND then break end
+		end
+	end
+	local s_Speed = math.huge
+	for l_From = 2, #s_X - 1 do
+		if s_Way[l_From] > s_Reach then break end
+		local s_Ax, s_Az = s_X[l_From] - s_X[l_From - 1], s_Z[l_From] - s_Z[l_From - 1]
+		local s_La, s_Cos = math.sqrt(s_Ax * s_Ax + s_Az * s_Az), 1.0
+		for l_To = l_From + 1, #s_X do
+			if s_Way[l_To - 1] - s_Way[l_From] > REMOTE_DRIVE_BEND then break end
+			local s_Bx, s_Bz = s_X[l_To] - s_X[l_To - 1], s_Z[l_To] - s_Z[l_To - 1]
+			s_Cos = math.min(s_Cos, (s_Ax * s_Bx + s_Az * s_Bz) / (s_La * math.sqrt(s_Bx * s_Bx + s_Bz * s_Bz)))
+		end
+		local s_Turn = math.deg(math.acos(math.max(-1.0, s_Cos)))
+		local s_Corner = (s_Turn > 100 and 4.0) or (s_Turn > 60 and 6.0) or (s_Turn > 30 and 9.0) or nil
+		if s_Corner ~= nil then
+			local s_Distance = math.max(0.0, s_Way[l_From] - 4.0)
+			local s_Down = math.max(0.0, (s_Y[1] - s_Y[l_From]) / math.max(1.0, s_Way[l_From]))
+			local s_Decel = math.max(1.0, REMOTE_DRIVE_DECEL - 9.8 * s_Down)
+			s_Speed = math.min(s_Speed, math.sqrt(s_Corner * s_Corner + 2.0 * s_Decel * s_Distance))
+		end
+	end
+	return s_Speed
 end
 
 ---Driven by the debug-server (Debug/BotWalker.lua, command drive): along the points it was given, to the last one. No
@@ -471,10 +568,22 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 		local s_Reach = (s_Points[l_Index].Narrow ~= nil or s_Points[l_Index].Tight) and REMOTE_DRIVE_REACHED_NARROW or REMOTE_DRIVE_REACHED
 		if (s_Position.x - s_Here.x) ^ 2 + (s_Position.z - s_Here.z) ^ 2 <= s_Reach ^ 2 then
 			s_Passed = l_Index
+		elseif s_Points[l_Index + 1] ~= nil then
+			-- or beyond it on the way to the next one, inside the road's room: a tight point missed by 2 m was turned
+			-- back to for minutes on XP1_001
+			local s_Next, s_Room = s_Points[l_Index + 1].Position, s_Points[l_Index + 1].Clearance or 2.0
+			local s_Along, s_Off = _OnLine(s_Position, s_Next, s_Here)
+			if s_Along > 0.0 and s_Along < 12.0 and s_Off < math.min(REMOTE_DRIVE_REACHED, math.max(1.0, s_Room - REMOTE_DRIVE_BODY)) then
+				s_Passed = l_Index
+			end
 		end
 	end
 	for _ = 1, s_Passed do
-		table.remove(s_Points, 1)
+		p_Bot._RemoteFrom = table.remove(s_Points, 1).Position
+	end
+	-- the line it drives on starts at the last point passed; at the start of a route, at the vehicle
+	if p_Bot._RemoteRoute ~= s_Points then
+		p_Bot._RemoteRoute, p_Bot._RemoteFrom, p_Bot._RemoteReverseUntil = s_Points, Vec3(s_Here.x, s_Here.y, s_Here.z), nil
 	end
 	local s_Forward = s_Vehicle.transform.forward
 	local function dotTo(p_Point)
@@ -524,14 +633,13 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	if p_Bot.m_ActiveMoveMode == BotMoveModes.Standstill then
 		p_Bot.m_ActiveMoveMode = BotMoveModes.Paths
 	end
-	-- A wheeled vehicle standing with the point far off its nose cannot turn on the spot (a Humvee crept at
-	-- 0.1 m/s for a minute, steering locked): back up and swing round until the point is in the front half.
-	-- The same when it stands against something with the throttle on (the raycast showed a hit 1 m ahead
-	-- at the RU main): back up for a moment, then try again; alternating gets it out of a parking bay.
 	local s_Now = Utilities:GetTime()
-	local s_Dot, s_Length = dotTo(s_Points[1])
+	local _, s_Length = dotTo(s_Points[1])
 	local s_Velocity = PhysicsEntity(s_Vehicle).velocity
 	local s_Speed = math.sqrt(s_Velocity.x * s_Velocity.x + s_Velocity.z * s_Velocity.z)
+	-- how far ahead on the line it steers for: with its speed, but in a narrow place no farther than there is room
+	local s_Room = s_Points[1].Clearance or REMOTE_DRIVE_REACHED
+	local s_AimAhead = math.max(REMOTE_DRIVE_AIM_MIN, math.min(REMOTE_DRIVE_AIM_MAX, s_Speed * 0.8, s_Room * 2.0))
 	-- Circling a point: near it and moving, but never within the reach radius (attempt 62: a transport orbited a
 	-- point 6 m to its side at 3-4 m/s, its turning circle too wide). After REMOTE_DRIVE_ORBIT_TIME it counts as
 	-- passed, when the line on to the next point is clear (or it was the last point).
@@ -550,30 +658,15 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 			p_Bot._TargetPoint = s_Points[1]
 			p_Bot._NextTargetPoint = s_Points[2]
 			p_Bot.m_ActiveSpeedValue = s_Points[1].SpeedMode
-			s_Dot, s_Length = dotTo(s_Points[1])
+			_, s_Length = dotTo(s_Points[1])
 		end
 	else
 		p_Bot._RemoteOrbitPoint = nil
 	end
-	-- Speed for the corner ahead (the drivability sweep, 2026-12-10: most transport failures were >= 90 degree
+	-- Speed for the bends ahead (the drivability sweep, 2026-12-10: most transport failures were >= 90 degree
 	-- corners taken at sprint, 10-17 m/s, then an overshoot the recovery could not undo; and 15-20 m/s down
-	-- slopes into the canal). The turn at the next point sets a cap; the driver brakes once within braking distance.
-	local s_Cap = REMOTE_DRIVE_MAX_SPEED
-	if s_Points[2] ~= nil and s_Length > 0.5 then
-		local s_P1, s_P2 = s_Points[1].Position, s_Points[2].Position
-		local s_Ax, s_Az = s_P1.x - s_Here.x, s_P1.z - s_Here.z
-		local s_Bx, s_Bz = s_P2.x - s_P1.x, s_P2.z - s_P1.z
-		local s_La, s_Lb = math.sqrt(s_Ax * s_Ax + s_Az * s_Az), math.sqrt(s_Bx * s_Bx + s_Bz * s_Bz)
-		if s_La > 0.1 and s_Lb > 0.1 then
-			local s_Cos = math.max(-1.0, math.min(1.0, (s_Ax * s_Bx + s_Az * s_Bz) / (s_La * s_Lb)))
-			local s_Turn = math.deg(math.acos(s_Cos))
-			local s_Corner = (s_Turn > 100 and 4.0) or (s_Turn > 60 and 6.0) or (s_Turn > 30 and 9.0) or nil
-			if s_Corner ~= nil and s_Speed > s_Corner
-				and s_Length < (s_Speed * s_Speed - s_Corner * s_Corner) / (2.0 * REMOTE_DRIVE_DECEL) + 4.0 then
-				s_Cap = math.min(s_Cap, s_Corner)
-			end
-		end
-	end
+	-- slopes into the canal).
+	local s_Cap = math.min(REMOTE_DRIVE_MAX_SPEED, _BendSpeed(s_Points, s_Here, s_Speed))
 	if s_Points[1].Narrow ~= nil or s_Points[1].Tight then s_Cap = math.min(s_Cap, REMOTE_DRIVE_NARROW_SPEED) end
 	-- a teammate on foot in the path: brake (the nose rays skip characters, so nothing else sees infantry), then
 	-- after REMOTE_DRIVE_YIELD_WAIT creep on at REMOTE_DRIVE_CREEP so a soldier standing still cannot hold the vehicle
@@ -649,58 +742,64 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	end
 	p_Bot._RemoteSpeedCap = s_Cap
 	p_Bot._RemoteSpeed = s_Speed
-	-- The point behind and room ahead: a forward U-turn at full lock (the vehicles turn well going forward,
-	-- 6 m/s measured; backing along a route they do at 1-2 m/s and keep the point behind). Only a blocked nose
-	-- (a body within 6 m straight ahead, checked twice a second) or standing still makes the vehicle back up.
-	if s_Length > 1.0 and s_Dot < -0.1 and s_Speed < 2.0 and p_Bot._RemoteReverseUntil == nil then
-		if s_Now - (p_Bot._RemoteNoseCheckAt or -10.0) > 0.5 then
-			p_Bot._RemoteNoseCheckAt = s_Now
-			local s_Ok, s_Hits = pcall(function()
-				local s_From = Vec3(s_Here.x + s_Forward.x * 3.5, s_Here.y + 0.5, s_Here.z + s_Forward.z * 3.5)
-				local s_To = Vec3(s_Here.x + s_Forward.x * 9.0, s_Here.y + 0.5, s_Here.z + s_Forward.z * 9.0)
-				return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
-			end)
-			-- a face the vehicle can drive on (|normal.y| >= 0.6: the overpass ramp at the US main read as a wall
-			-- 2 m up and sent a Humvee backing off it for a whole round) is no obstacle
-			p_Bot._RemoteNoseBlocked = s_Ok and s_Hits ~= nil and #s_Hits > 0 and not (s_Hits[1].normal ~= nil and math.abs(s_Hits[1].normal.y) >= 0.6)
+	-- Steering. The aim is a place on the route line; what it cannot reach by driving forward it backs up for, nose
+	-- swinging towards the aim, until that lies ahead: a car does not turn on the spot, and driving on it circled the
+	-- place for minutes (three of three rides in a bots-only round).
+	local s_Aim = _AimPoint(p_Bot._RemoteFrom, s_Points, s_Here, s_AimAhead)
+	local s_Armour = m_Vehicles:IsVehicleType(p_Bot.m_ActiveVehicle, VehicleTypes.Tank) or m_Vehicles:IsVehicleType(p_Bot.m_ActiveVehicle, VehicleTypes.IFV)
+	s_Aim = _RoundParked(s_Aim, s_Here, s_MyId, s_Armour and 1.8 or REMOTE_DRIVE_BODY, s_Room, _Traffic(s_Now0))
+	p_Bot._RemoteAim = s_Aim
+	local s_ReverseMax = s_Armour and REMOTE_DRIVE_ARMOUR_MAX or REMOTE_DRIVE_REVERSE_MAX
+	local s_AimDot, s_AimLength = dotTo({ Position = s_Aim })
+	if p_Bot._RemoteReverseUntil == nil then
+		local s_Turn = s_AimLength > 1.0 and s_AimDot < REMOTE_DRIVE_TURN_DOT and s_Now >= (p_Bot._RemoteForwardUntil or 0.0)
+		-- the aim behind it and an open place: a forward U-turn is quicker, with nothing within 6 m of the nose
+		if s_Turn and s_AimDot < -0.1 and s_Room >= REMOTE_DRIVE_TURN_RADIUS then
+			if s_Now - (p_Bot._RemoteNoseCheckAt or -10.0) > 0.5 then
+				p_Bot._RemoteNoseCheckAt = s_Now
+				local s_Ok, s_Hits = pcall(function()
+					local s_From = Vec3(s_Here.x + s_Forward.x * 3.5, s_Here.y + 0.5, s_Here.z + s_Forward.z * 3.5)
+					local s_To = Vec3(s_Here.x + s_Forward.x * 9.0, s_Here.y + 0.5, s_Here.z + s_Forward.z * 9.0)
+					return RaycastManager:CollisionRaycast(s_From, s_To, 1, 0, RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
+				end)
+				-- a face the vehicle can drive on (|normal.y| >= 0.6: the overpass ramp at the US main read as a wall
+				-- 2 m up and sent a Humvee backing off it for a whole round) is no obstacle
+				p_Bot._RemoteNoseBlocked = s_Ok and s_Hits ~= nil and #s_Hits > 0 and not (s_Hits[1].normal ~= nil and math.abs(s_Hits[1].normal.y) >= 0.6)
+			end
+			s_Turn = p_Bot._RemoteNoseBlocked
 		end
-		if p_Bot._RemoteNoseBlocked then
-			p_Bot._RemoteReverseUntil = s_Now + REMOTE_DRIVE_REVERSE_MAX
+		if s_Turn and s_Speed > REMOTE_DRIVE_CREEP then
+			p_Bot._RemoteSpeedCap = 0.0 -- first stop
+		elseif s_Turn then
+			p_Bot._RemoteReverseUntil = s_Now + s_ReverseMax
 			p_Bot._RemoteReverseSteer = true
 			p_Bot._RemoteReverseTurn = -(p_Bot._RemoteReverseTurn or -1)
-		end
-	end
-	if p_Bot._RemoteReverseUntil == nil then
-		-- standing (or crawling at full steering lock) with the throttle on: the point is beside the parking bay
-		-- (measured: 5-9 m away at 73-86 degrees, yaw +-1.0, 0.6 m/s), so back out until it is ahead
-		if s_Speed < REMOTE_DRIVE_STALL_SPEED then
+			p_Bot._RemoteStallSince = nil
+		elseif s_Speed < REMOTE_DRIVE_STALL_SPEED and s_Cap > 0.0 then
+			-- standing with the throttle on: against something. Straight back, then on
 			p_Bot._RemoteStallSince = p_Bot._RemoteStallSince or s_Now
 			if s_Now - p_Bot._RemoteStallSince > REMOTE_DRIVE_STALL_TIME then
-				p_Bot._RemoteReverseUntil = s_Now + REMOTE_DRIVE_REVERSE_MAX
-				-- backing up to get the point ahead (steer), or straight back from an obstacle ahead (full time)
-				p_Bot._RemoteReverseSteer = s_Dot < REMOTE_DRIVE_REVERSE_DONE_DOT
-				-- alternate the side the nose swings to on repeated attempts (a bay wall on one side)
+				p_Bot._RemoteReverseUntil = s_Now + s_ReverseMax
+				p_Bot._RemoteReverseSteer = s_AimDot < REMOTE_DRIVE_REVERSE_DONE_DOT
 				p_Bot._RemoteReverseTurn = -(p_Bot._RemoteReverseTurn or -1)
 				p_Bot._RemoteStallSince = nil
 				p_Bot._RemoteReversals = (p_Bot._RemoteReversals or 0) + 1
 			end
 		else
 			p_Bot._RemoteStallSince = nil
-			p_Bot._RemoteReversals = 0
+			if s_Speed >= REMOTE_DRIVE_STALL_SPEED then p_Bot._RemoteReversals = 0 end
 		end
 	end
 	if p_Bot._RemoteReverseUntil ~= nil then
-		-- reverse ends early once the point is within 60 degrees of the nose (a full reverse would overshoot)
-		local s_Done = p_Bot._RemoteReverseSteer and s_Dot > REMOTE_DRIVE_REVERSE_DONE_DOT and s_Now > p_Bot._RemoteReverseUntil - REMOTE_DRIVE_REVERSE_MAX + 0.8
-		-- the point still lies behind and the vehicle is moving: keep backing towards it (a LAV parked nose-in
-		-- had its first point 12 m behind; the mirrored steering brings the nose round on the way)
-		if p_Bot._RemoteReverseSteer and s_Dot < -0.3 and s_Speed > 0.3 and s_Now >= p_Bot._RemoteReverseUntil - 1.0 then
-			p_Bot._RemoteReverseUntil = s_Now + 1.0
-		end
-		if s_Now < p_Bot._RemoteReverseUntil and not s_Done then
+		local s_Since = s_Now - (p_Bot._RemoteReverseUntil - s_ReverseMax)
+		-- the nose has come round (a full reverse would overshoot), or something behind: forward again for a moment
+		local s_Done = p_Bot._RemoteReverseSteer and s_AimDot > REMOTE_DRIVE_REVERSE_DONE_DOT
+		local s_Against = s_Since > (s_Armour and REMOTE_DRIVE_ARMOUR_TRY or REMOTE_DRIVE_REVERSE_TRY) and s_Speed < 0.3
+		if s_Now < p_Bot._RemoteReverseUntil and not s_Done and not s_Against then
 			p_Bot.m_ActiveSpeedValue = BotMoveSpeeds.Backwards
 		else
 			p_Bot._RemoteReverseUntil = nil
+			if not s_Done then p_Bot._RemoteForwardUntil = s_Now + REMOTE_DRIVE_FORWARD_TRY end
 		end
 	end
 end
@@ -905,7 +1004,7 @@ function VehicleMovement:UpdateTargetMovementVehicle(p_Bot, p_DeltaTime)
 			end
 		end
 
-		local s_TargetPos = p_Bot._TargetPoint.Position
+		local s_TargetPos = p_Bot._RemoteWalk ~= nil and p_Bot._RemoteAim or p_Bot._TargetPoint.Position
 		local s_DifferenceY = s_TargetPos.z - s_VehiclePos.z
 		local s_DifferenceX = s_TargetPos.x - s_VehiclePos.x
 		if p_Bot._VehicleWaitTimer > 0.0 or s_DifferenceX ^ 2 + s_DifferenceY ^ 2 < VEHICLE_STEER_MIN_DISTANCE ^ 2 then
@@ -917,20 +1016,15 @@ function VehicleMovement:UpdateTargetMovementVehicle(p_Bot, p_DeltaTime)
 		end
 		local s_AtanDzDx = math.atan(s_DifferenceY, s_DifferenceX)
 		local s_Yaw = (s_AtanDzDx > math.pi / 2) and (s_AtanDzDx - math.pi / 2) or (s_AtanDzDx + 3 * math.pi / 2)
-		-- Backing up (remote drive): with the wheels turned towards the point the rear goes there and the nose
-		-- swings away. Mirror the steering about the current heading so the nose comes round to the point.
+		-- Backing up (remote drive): UpdateYawVehicle turns the steering input round, so the nose comes to the point.
+		-- With the point straight behind either side will do: a hard turn to one, or it backs along the whole route.
 		if p_Bot._RemoteReverseUntil ~= nil then
-			local s_Ok, s_Current = pcall(function()
-				return -p_Bot.m_Player.controlledControllable.transform:ToQuatTransform(false).rotation:ToEuler().x
-			end)
-			if s_Ok and s_Current ~= nil then
-				local s_Delta = s_Yaw - s_Current
-				while s_Delta > math.pi do s_Delta = s_Delta - 2 * math.pi end
-				while s_Delta < -math.pi do s_Delta = s_Delta + 2 * math.pi end
-				-- straight behind: a mirrored delta of pi steers straight and the vehicle backs the whole route
-				-- (BTR crews drove 150 m in reverse); turn hard to one side so the nose comes round
-				if math.abs(s_Delta) > 2.6 then s_Delta = (p_Bot._RemoteReverseTurn or 1) * 1.2 end
-				s_Yaw = s_Current - s_Delta
+			local s_Forward = p_Bot.m_Player.controlledControllable.transform.forward
+			local s_Length = math.sqrt(s_DifferenceX ^ 2 + s_DifferenceY ^ 2)
+			if (s_DifferenceX * s_Forward.x + s_DifferenceY * s_Forward.z) / math.max(0.01, s_Length) < -0.85 then
+				local s_Heading = math.atan(s_Forward.z, s_Forward.x)
+				local s_Current = (s_Heading > math.pi / 2) and (s_Heading - math.pi / 2) or (s_Heading + 3 * math.pi / 2)
+				s_Yaw = (s_Current + (p_Bot._RemoteReverseTurn or 1) * 1.2) % (2 * math.pi)
 			end
 		end
 		p_Bot._TargetYaw = s_Yaw

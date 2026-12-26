@@ -446,10 +446,10 @@ local function _ParseMesh(p_Data)
 			-- tight (under TIGHT_EDGE): the driver holds the line and slows, without a one-at-a-time claim
 			local s_Tight = (s_Clearance ~= nil and s_Clearance < TIGHT_EDGE) or nil
 			table.insert(s_Mesh.Neighbours[s_A], { To = s_B, Cost = s_Cost, Corners = s_Corners, Jumps = s_Jumps, Penalty = 0.0,
-				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight })
+				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance })
 			table.insert(s_Mesh.Neighbours[s_B],
 				{ To = s_A, Cost = s_Cost, Corners = s_Reversed, Jumps = s_JumpsReversed, Penalty = 0.0,
-					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight })
+					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance })
 		end
 	end
 
@@ -2027,26 +2027,28 @@ function NavZones:Positions(p_Zone, p_Route)
 		local s_From = p_Route[l_Index - 1]
 		local s_To = p_Route[l_Index]
 		local s_Neighbours = p_Zone.Neighbours[s_From]
-		local s_Narrow, s_Tight = nil, nil
+		local s_Narrow, s_Tight, s_Clearance = nil, nil, nil
 		for l_Edge = 1, #s_Neighbours do
 			if s_Neighbours[l_Edge].To == s_To then
 				local s_Corners = s_Neighbours[l_Edge].Corners
 				local s_Jumps = s_Neighbours[l_Edge].Jumps
 				s_Narrow = s_Neighbours[l_Edge].Narrow
 				s_Tight = s_Neighbours[l_Edge].Tight
+				s_Clearance = s_Neighbours[l_Edge].Clearance
 				for l_Corner = 1, #s_Corners do
 					s_Result[#s_Result + 1] = {
 						Position = s_Corners[l_Corner],
 						Flags = (s_Jumps ~= nil and s_Jumps[l_Corner]) and NavZoneFlags.Jump or 0,
 						Narrow = s_Narrow,
 						Tight = s_Tight,
+						Clearance = s_Clearance,
 					}
 				end
 				break
 			end
 		end
 		local s_Point = p_Zone.Points[s_To]
-		s_Result[#s_Result + 1] = { Position = s_Point.Position, Flags = s_Point.Flags, Point = s_To, Narrow = s_Narrow, Tight = s_Tight }
+		s_Result[#s_Result + 1] = { Position = s_Point.Position, Flags = s_Point.Flags, Point = s_To, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance }
 	end
 	return s_Result
 end

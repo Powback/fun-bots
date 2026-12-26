@@ -24,6 +24,7 @@ package.preload['BotManager'] = function() return {} end
 package.preload['BotSpawner'] = function() return {} end
 package.preload['__shared/Utilities'] = function() return { GetTime = function() return 0 end } end
 package.preload['PluginManager'] = function() return { CallHook = function() return nil end, Register = function() end } end
+package.preload['NavRoutes'] = function() return {} end
 package.preload['Vehicles'] = function() return { GetVehicleByEntity = function() return nil end, GetVehicleNameOfEntity = function(_, e) return e.name end } end
 
 -- the vehicle mesh: three points on a line, the last in another part; routes are the pair, corners one bend
@@ -50,6 +51,7 @@ local nav = {
 }
 package.preload['NavZones'] = function() return nav end
 g_BotCommands = {} -- skip the constructor
+package.loaded.VehicleCommands = setmetatable({}, { __index = function() return function() end end })
 dofile(HERE .. '/ext/Server/BotCommands.lua')
 local executor = setmetatable({}, BotCommands)
 
@@ -88,4 +90,13 @@ RaycastManager = { CollisionRaycast = function(_, a, b) return { { position = b 
 pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))
 assert(pts and pts[1].Position.x == 20, 'all blocked: the closest point, as before')
 RaycastManager = nil
+-- left there, a vehicle ends where others get past: not in the passage nearest to the objective, not where one stands
+MESH = { Points = { { X = 0, Y = 160, Z = 0, Clearance = 9 }, { X = 200, Y = 160, Z = 0, Clearance = 2 }, { X = 192, Y = 160, Z = 0, Clearance = 7 }, { X = 180, Y = 160, Z = 0, Clearance = 7 } },
+	Part = { 1, 1, 1, 1 } }
+local standing = {}
+package.loaded.VehicleCommands.Standing = function() return standing end
+assert(select(2, executor:RouteVehicle(bot(2, 0), Vec3(380, 160, 0))).x == 200, 'on its way: as near as it gets')
+assert(select(2, executor:RouteVehicle(bot(2, 0), Vec3(380, 160, 0), true)).x == 192, 'parks beside the passage')
+standing = { Vec3(193, 160, 0) }
+assert(select(2, executor:RouteVehicle(bot(2, 0), Vec3(380, 160, 0), true)).x == 180, 'parks beside the other one')
 print('PASS: vehicle route attachment/part/progress/entry/corners, first point on a clear line')

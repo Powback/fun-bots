@@ -286,6 +286,7 @@ function Bot:ResetSpawnVars()
 	self._ObstacleStartDistance = 0.0
 	self._CrowdTime = 0.0
 	self._CrowdStepTimer = 0.0
+	self._StepTimer = 0.0
 	self._CrowdStrafe = nil
 	self._LastWayDistance = 1000.0
 	self._LastActionId = -1

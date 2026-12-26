@@ -94,6 +94,23 @@ function Utilities:getCameraPos(p_Player, p_IsTarget, p_AimForHead)
 	return Vec3(0.00, self:getTargetHeight(p_Player.soldier, p_IsTarget, p_AimForHead), 0.00)
 end
 
+-- Metres between a soldier and the vehicle he sits in above which the soldier's position is a stale one.
+local SEATED_RANGE = 10.0
+
+---Where a player in a vehicle is. On the server the transform of a soldier in a closed vehicle can stay where he got in
+---(measured: 300 m behind the vehicle), so the vehicle's position counts when the two are far apart.
+---@param p_Player Player with a soldier
+---@return Vec3
+function Utilities:GetSeatedPosition(p_Player)
+	local s_Position = p_Player.soldier.worldTransform.trans
+	local s_Vehicle = p_Player.controlledControllable
+	if s_Vehicle == nil or s_Vehicle:Is('ServerSoldierEntity') then
+		return s_Position
+	end
+	local s_VehiclePosition = s_Vehicle.transform.trans
+	return s_VehiclePosition:Distance(s_Position) > SEATED_RANGE and s_VehiclePosition or s_Position
+end
+
 ---@param p_Soldier SoldierEntity
 ---@param p_IsTarget boolean
 ---@param p_AimForHead boolean

@@ -63,6 +63,15 @@ local CROWD_STEP_TIME = 0.8    -- Seconds of one step aside.
 local CROWD_MAX_TIME = 4.0     -- Seconds of stepping aside for one target at most: then the usual obstacle-handling
                                -- (the other one is stuck at a wall itself).
 
+-- A step up on the way (the top of a staircase, a kerb, a ledge below JUMP height): the bot stands in front of it and
+-- walks on the spot. It jumps, also with others around it: stepping aside does not get it up there, and on a staircase
+-- on XP1_001 whole squads stood below the last step for a minute and a half.
+local STEP_STANDSTILL = 0.8    -- Seconds without speed.
+local STEP_RISE = 0.2          -- Metres the target is higher than the bot's feet, at least...
+local STEP_RISE_MAX = 1.5      -- ...and at most: more is no step.
+local STEP_JUMP_TIME = 0.3     -- Seconds the jump is pressed.
+local STEP_PAUSE = 1.2         -- Seconds until the next try.
+
 -- Breaching: a wall of the level right in front of a bot that doesn't get along, on the way to its target (boards over
 -- the doors of a train, a wooden fence: the paths were recorded after they were shot away, the census saw them whole).
 -- The bot shoots at it before it tries anything else. Only materials bullets go through (MfPenetrable: wood, thin
@@ -697,6 +706,35 @@ function Bot:_UpdateBreach(p_DeltaTime)
 	return true
 end
 
+---Jumps up a step the bot stands in front of (STEP_*).
+---@param p_Velocity Vec3
+---@param p_DeltaTime number
+---@param p_PlayerPos Vec3
+---@return boolean true while it jumps
+function Bot:_StepUp(p_Velocity, p_DeltaTime, p_PlayerPos)
+	local s_Timer = self._StepTimer
+	if s_Timer < 0.0 then -- The jump itself, then the pause: counted up to zero.
+		s_Timer = math.min(0.0, s_Timer + p_DeltaTime)
+		self._StepTimer = s_Timer
+		if s_Timer < -STEP_PAUSE then
+			self:_SetInput(EntryInputActionEnum.EIAQuicktimeJumpClimb, 1)
+			self:_SetInput(EntryInputActionEnum.EIAJump, 1)
+			self.m_ActiveSpeedValue = BotMoveSpeeds.Sprint
+			return true
+		end
+		return false
+	end
+	local s_Rise = self._TargetPoint.Position.y - p_PlayerPos.y
+	if s_Rise < STEP_RISE or s_Rise > STEP_RISE_MAX
+		or p_Velocity.x * p_Velocity.x + p_Velocity.z * p_Velocity.z >= OBSTACLE_STANDSTILL_SPEED * OBSTACLE_STANDSTILL_SPEED then
+		self._StepTimer = 0.0
+		return false
+	end
+	s_Timer = s_Timer + p_DeltaTime
+	self._StepTimer = s_Timer >= STEP_STANDSTILL and -(STEP_PAUSE + STEP_JUMP_TIME) or s_Timer
+	return false
+end
+
 function Bot:_ObstacleHandling(p_Velocity, p_DistanceSquared, p_HeightDistance, p_DeltaTime, p_PlayerPos)
 	local s_SetTargetReached = false
 	local s_IncrementNodes = 0
@@ -715,6 +753,10 @@ function Bot:_ObstacleHandling(p_Velocity, p_DistanceSquared, p_HeightDistance, 
 			self:_ResetObstacleSequence()
 			return { s_SetTargetReached, s_IncrementNodes }
 		end
+	end
+
+	if self:_StepUp(p_Velocity, p_DeltaTime, p_PlayerPos) then
+		return { s_SetTargetReached, s_IncrementNodes }
 	end
 
 	-- handling on standstill
@@ -785,7 +827,8 @@ function Bot:_ObstacleHandling(p_Velocity, p_DistanceSquared, p_HeightDistance, 
 				else
 					self:_SetInput(EntryInputActionEnum.EIAFire, 1)
 				end
-			else
+			elseif not self:IsBlastWeapon(self.m_ActiveWeapon) -- a rocket into a fence 2 m away took three mates along
+				and (self._TargetPoint == nil or not self:IsMateInFire(self._TargetPoint.Position, 6.0)) then -- a mate is no obstacle to shoot
 				self:_SetInput(EntryInputActionEnum.EIAFire, 1)
 			end
 		elseif self._ObstacleSequenceTimer > 1.3 then -- Step 2

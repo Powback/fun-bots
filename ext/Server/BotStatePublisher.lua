@@ -20,6 +20,7 @@
 --                                        4 sprint, ...)
 --                                  v   = horizontal speed m/s (rounded to 0.1)
 --                                  s   = playerId it shoots at / tracks, 0 if none
+--                                  sup = suppression 0..1 (Suppression.lua; 0.4 and up: under effective fire)
 --                                  stk = seconds without progress (fun-bots' stuck timer, 0.1)
 --                                  c   = command tag 'cmd<id>' (BotCommands) or '' }, ... }
 
@@ -71,7 +72,7 @@ function BotStatePublisher:Row(p_Bot)
 	local s_Player = p_Bot.m_Player
 	local s_Soldier = s_Player.soldier
 	local s_Row = { p = s_Player.id, st = self:_StateName(p_Bot.m_ActiveState), mv = 'path', f = 0, n = 0, sp = 0, v = 0,
-		s = _Id(p_Bot._ShootPlayer), stk = _R(p_Bot._StuckTimer or 0), c = '' }
+		s = _Id(p_Bot._ShootPlayer), stk = _R(p_Bot._StuckTimer or 0), sup = _R(p_Bot.m_Suppression or 0), c = '' }
 	if s_Player.controlledControllable ~= nil and not s_Player.controlledControllable:Is('ServerSoldierEntity') then
 		s_Row.mv = 'vehicle'
 	elseif p_Bot._FollowTargetPlayer ~= nil then

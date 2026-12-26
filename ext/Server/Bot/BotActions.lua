@@ -79,9 +79,10 @@ end
 
 ---@param p_Player Player
 ---@param p_IgnoreYaw boolean
+---@param p_Ordered? boolean told to by a command: it does not hide or run instead
 ---@return boolean
-function Bot:ShootAt(p_Player, p_IgnoreYaw)
-	if p_IgnoreYaw and self._DefendTimer == 0.0 then -- was hit, not in defend-mode, check for special behavior
+function Bot:ShootAt(p_Player, p_IgnoreYaw, p_Ordered)
+	if p_IgnoreYaw and not p_Ordered and self._DefendTimer == 0.0 then -- was hit, not in defend-mode, check for special behavior
 		if self.m_Behavior == BotBehavior.DontShootBackHide then
 			self._ActionTimer = 7.0
 			self._ActiveAction = BotActionFlags.HideOnAttack
@@ -124,12 +125,16 @@ function Bot:ShootAt(p_Player, p_IgnoreYaw)
 	local s_TargetPos = nil
 	if s_Type == VehicleTypes.MavBot or s_Type == VehicleTypes.MobileArtillery then
 		s_TargetPos = p_Player.controlledControllable.transform.trans:Clone()
+	elseif s_Type ~= VehicleTypes.NoVehicle then
+		s_TargetPos = m_Utilities:GetSeatedPosition(p_Player):Clone()
 	else
 		s_TargetPos = p_Player.soldier.worldTransform.trans:Clone()
 	end
 
 	if m_Vehicles:IsVehicleType(self.m_ActiveVehicle, VehicleTypes.MobileArtillery) then
 		s_PlayerPos = self.m_Player.controlledControllable.transform.trans:Clone()
+	elseif g_BotStates:IsInVehicleState(self.m_ActiveState) then
+		s_PlayerPos = m_Utilities:GetSeatedPosition(self.m_Player):Clone()
 	else
 		s_PlayerPos = self.m_Player.soldier.worldTransform.trans:Clone()
 	end
