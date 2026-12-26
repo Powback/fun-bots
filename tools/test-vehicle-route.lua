@@ -113,4 +113,8 @@ assert(select(2, executor:RouteVehicle(bot(2, 0), Vec3(380, 160, 0))).x == 200, 
 assert(select(2, executor:RouteVehicle(bot(2, 0), Vec3(380, 160, 0), true)).x == 192, 'parks beside the passage')
 standing = { Vec3(193, 160, 0) }
 assert(select(2, executor:RouteVehicle(bot(2, 0), Vec3(380, 160, 0), true)).x == 180, 'parks beside the other one')
+-- a one-way connection keeps it from the nearest point: the nearest one it really gets to
+nav.Route = function(_, _, a, b) return b ~= 2 and { a, b } or nil end
+nav.Reach = function() return { 1, nil, nil, 1 } end
+assert(select(2, executor:RouteVehicle(bot(2, 0), Vec3(380, 160, 0))).x == 180, 'as near as the one-way roads let it')
 print('PASS: vehicle route attachment/part/progress/entry/corners, first point on a clear line')

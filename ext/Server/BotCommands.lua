@@ -577,18 +577,24 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 	-- the vehicle's class: edges that pass something only some classes break (a guardrail a tank drives
 	-- through, a transport does not) are open to those classes only
 	local s_Class = m_NavZones:VehicleClassBit(s_Mesh, s_Vehicle)
-	local s_Parts = m_NavZones:ClassParts(s_Mesh, s_Class)
-	local s_To = _ClosestInPart(s_Mesh, s_Parts[s_From], p_End, s_Parts)
-	if s_To == nil or s_To == s_From then return nil, 'no useful reachable vehicle route' end
-	if p_Park then s_To = _ParkingPlace(s_Mesh, s_To, p_End, s_Parts, m_VehicleCommands:Standing(s_Vehicle)) end
-	local s_Last = s_Mesh.Points[s_To]
+	local s_Costs = m_VehicleCommands:TankRoads(s_Mesh, s_Vehicle)
 	local s_StartDistance = math.sqrt((s_Here.x - p_End.x) ^ 2 + (s_Here.z - p_End.z) ^ 2)
-	local s_EndDistance = math.sqrt((s_Last.X - p_End.x) ^ 2 + (s_Last.Z - p_End.z) ^ 2)
-	if s_StartDistance - s_EndDistance < VEHICLE_PROGRESS then
-		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
-			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
+	local s_To, s_Last, s_EndDistance, s_Route = nil, nil, 0.0, nil
+	-- the part first; when a one-way connection keeps it from there, what it really gets to
+	for _, l_Part in ipairs({ 'part', 'reach' }) do
+		local s_Parts = l_Part == 'part' and m_NavZones:ClassParts(s_Mesh, s_Class) or m_NavZones:Reach(s_Mesh, s_From, s_Class)
+		s_To = _ClosestInPart(s_Mesh, s_Parts[s_From], p_End, s_Parts)
+		if s_To == nil or s_To == s_From then return nil, 'no useful reachable vehicle route' end
+		if p_Park then s_To = _ParkingPlace(s_Mesh, s_To, p_End, s_Parts, m_VehicleCommands:Standing(s_Vehicle)) end
+		s_Last = s_Mesh.Points[s_To]
+		s_EndDistance = math.sqrt((s_Last.X - p_End.x) ^ 2 + (s_Last.Z - p_End.z) ^ 2)
+		if s_StartDistance - s_EndDistance < VEHICLE_PROGRESS then
+			return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
+				math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
+		end
+		s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class, s_Costs)
+		if s_Route ~= nil then break end
 	end
-	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class, m_VehicleCommands:TankRoads(s_Mesh, s_Vehicle))
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
 	if (s_First.X - s_Here.x) ^ 2 + (s_First.Z - s_Here.z) ^ 2 > 9.0 then

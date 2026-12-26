@@ -2039,6 +2039,26 @@ function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit, p_Ed
 	return nil, math.huge
 end
 
+---The points a vehicle of that class gets to from p_From, one-way connections in their direction only: point -> 1. A part
+---(ClassParts) can hold points it cannot come back from.
+---@param p_Zone NavZone
+---@param p_From integer
+---@param p_ClassBit integer|nil
+---@return table<integer, integer>
+function NavZones:Reach(p_Zone, p_From, p_ClassBit)
+	local s_Reach, s_Open = { [p_From] = 1 }, { p_From }
+	while #s_Open > 0 do
+		for _, l_Edge in ipairs(p_Zone.Neighbours[table.remove(s_Open)]) do
+			if s_Reach[l_Edge.To] == nil and not l_Edge.Removed and not l_Edge.Against
+				and (p_ClassBit == nil or l_Edge.Mask == nil or (l_Edge.Mask & p_ClassBit) ~= 0) then
+				s_Reach[l_Edge.To] = 1
+				s_Open[#s_Open + 1] = l_Edge.To
+			end
+		end
+	end
+	return s_Reach
+end
+
 ---The positions to walk along a route: the corners of each connection and the points, without the first point.
 ---@param p_Zone NavZone
 ---@param p_Route integer[]

@@ -41,6 +41,11 @@ assert(nz:Route(mesh, 1, 3) ~= nil, 'no class: the mesh as baked')
 local tankParts, humveeParts = nz:ClassParts(mesh, tank), nz:ClassParts(mesh, humvee)
 assert(tankParts[1] == tankParts[3], 'one part for the tank')
 assert(humveeParts[1] == humveeParts[2] and humveeParts[2] ~= humveeParts[3], 'two parts for the transport')
+-- what it gets to from a point: one-way connections (element 7) only in their direction
+nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = vehicle.points, edges = { { 0, 1, 10, {}, 0, {}, 1 }, { 1, 2, 10, {}, 0, {}, 0 } },
+	classes = vehicle.classes, edgeMasks = vehicle.edgeMasks } })
+local s_OneWay = nz:GetVehicleMesh()
+assert(#nz:Reach(s_OneWay, 1, tank) == 3 and nz:Reach(s_OneWay, 3, tank)[1] == nil and nz:Reach(s_OneWay, 1, humvee)[3] == nil, 'one-way')
 -- a mesh without classes: no class bit, every edge open
 nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = vehicle.points, edges = vehicle.edges } })
 assert(nz:VehicleClassBit(nz:GetVehicleMesh(), controllable('Vehicles/T90/T90')) == nil)
