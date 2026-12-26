@@ -21,6 +21,8 @@ local function check(mate, target, range)
 end
 assert(check(at(2, 0, 0.3), { 50, 0, 0 }), 'two metres ahead in the line')
 assert(not check(at(2, 0, 1.5), { 50, 0, 0 }), 'beside the line')
+assert(not check(at(1, 0, 0.6), { 3, 0, 0 }), 'shoulder to shoulder in a room')
+assert(check(at(10, 0, 0.7), { 50, 0, 0 }), 'the line is wider farther out')
 assert(not check(at(-2, 0, 0), { 50, 0, 0 }), 'behind')
 assert(not check(at(12, 0, 0), { 10, 0, 0 }), 'behind the enemy')
 assert(not check(at(40, 0, 0), { 80, 0, 0 }), 'far ahead')

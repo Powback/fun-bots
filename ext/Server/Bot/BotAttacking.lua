@@ -23,7 +23,9 @@ local function _Launcher(p_Bot, p_Weapons)
 	return p_Weapons[(p_Bot.m_PrimaryGadgetSlot or WeaponSlot.WeaponSlot_2) + 1]
 end
 
-local MATE_LANE = 0.8         -- metres beside the line of fire a teammate is in it
+local MATE_LANE = 0.8         -- metres beside the line of fire a teammate is in it...
+local MATE_LANE_NEAR = 0.4    -- ... next to the shooter, whose shots have not spread there; it widens by MATE_LANE_GROWS a metre
+local MATE_LANE_GROWS = 0.05
 local MATE_RANGE = 40.0       -- metres: farther ones are left to luck
 local MATE_CHECK = 0.15       -- seconds one answer holds
 local BLAST_RANGE = 8.0       -- metres round the target a rocket hurts; nearer than twice that it is not fired
@@ -34,6 +36,12 @@ function Bot:IsBlastWeapon(p_Weapon)
 	local s_Type = p_Weapon ~= nil and p_Weapon.type or nil
 	return s_Type ~= nil and (s_Type == WeaponTypes.Rocket or s_Type == WeaponTypes.MissileAir or s_Type == WeaponTypes.MissileLand
 		or s_Type == WeaponTypes.NadeLauncher)
+end
+
+---Half the width of the line of fire p_Along metres from the shooter. With the full width from the muzzle on, a squad that
+---stood close together in a building held its fire at an enemy two metres away for minutes.
+local function _Lane(p_Along)
+	return math.min(MATE_LANE, MATE_LANE_NEAR + MATE_LANE_GROWS * p_Along)
 end
 
 ---Does a teammate on foot stand in the line of fire from the bot to p_Target, or where the gun points now (a bot that
@@ -61,8 +69,8 @@ function Bot:IsMateInFire(p_Target, p_Range)
 			local s_Dx, s_Dz = s_Pos.x - s_From.x, s_Pos.z - s_From.z
 			local s_Along = (s_Dx * s_X + s_Dz * s_Z) / s_Length
 			local s_AimAlong = s_Dx * s_AimX + s_Dz * s_AimZ
-			if (s_Along > 0.2 and s_Along < s_Range and math.abs(s_Dx * s_Z - s_Dz * s_X) / s_Length < MATE_LANE
-					or s_AimAlong > 0.2 and s_AimAlong < s_Range and math.abs(s_Dx * s_AimZ - s_Dz * s_AimX) < MATE_LANE)
+			if (s_Along > 0.2 and s_Along < s_Range and math.abs(s_Dx * s_Z - s_Dz * s_X) / s_Length < _Lane(s_Along)
+					or s_AimAlong > 0.2 and s_AimAlong < s_Range and math.abs(s_Dx * s_AimZ - s_Dz * s_AimX) < _Lane(s_AimAlong))
 				and math.abs(s_Pos.y - s_From.y - s_Y * s_Along / s_Length) < 1.6
 				or s_Blast and (s_Dx - s_X) ^ 2 + (s_Dz - s_Z) ^ 2 < BLAST_RANGE ^ 2 then
 				self._MateFire = true
