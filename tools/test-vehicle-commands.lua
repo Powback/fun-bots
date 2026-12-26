@@ -3,7 +3,7 @@
 local HERE = arg and arg[0] and arg[0]:match('^(.*)/tools/[^/]+$') or '.'
 function class(_) local c = {}; c.__index = c; return setmetatable(c, { __call = function(cls) return setmetatable({}, cls) end }) end
 Logger = function() return { Write = function() end } end
-VehicleTypes, VehicleTerrains, VehicleData = { LightVehicle = 1 }, { Land = 1 }, {}
+VehicleTypes, VehicleTerrains, VehicleData = { LightVehicle = 1, Tank = 2, IFV = 3 }, { Land = 1 }, {}
 function Vec3(x, y, z) return { x = x, y = y, z = z, Clone = function(a) return Vec3(a.x, a.y, a.z) end,
 	Distance = function(a, b) return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 + (a.z - b.z) ^ 2) end } end
 local entities = {}
@@ -11,7 +11,8 @@ EntityManager = { GetIterator = function() local i = 0; return { Next = function
 ControllableEntity = function(e) return e end
 PhysicsEntity = function(e) return { velocity = e.velocity or Vec3(0, 0, 0) } end
 package.loaded.NavZones = { PointsAround = function(_, _, p) return { math.floor(p.x) } end }
-package.loaded.Vehicles = { GetVehicleNameOfEntity = function(_, e) return e.name end }
+package.loaded.Vehicles = { GetVehicleNameOfEntity = function(_, e) return e.name end,
+	GetVehicleByEntity = function(_, e) return { Type = e.name == 'T90' and 2 or 1 } end, IsVehicleType = function(_, d, t) return d.Type == t end }
 local vc = dofile(HERE .. '/ext/Server/VehicleCommands.lua')
 local statuses, route, routes = {}, nil, 0
 vc:Init({
@@ -96,6 +97,12 @@ assert(vc:WreckDanger({ Points = points }) == nil, 'it drives')
 truck.velocity, truck.entryCount = nil, 1
 assert(#vc:Standing() == 0, 'a beacon is no vehicle')
 truck.entryCount = nil
+-- armour goes round tight and steep ground, a transport does not mind
+local ground = { Points = { { X = 0, Y = 0, Z = 0, Clearance = 9 }, { X = 10, Y = 0, Z = 0, Clearance = 2.5 }, { X = 20, Y = 0, Z = 0, Clearance = 9 }, { X = 30, Y = 5, Z = 0, Clearance = 9 } },
+	Neighbours = { { { To = 2 } }, { { To = 1 }, { To = 3 } }, { { To = 2 }, { To = 4 } }, { { To = 3 } } } }
+local costs = vc:WreckDanger(ground, { instanceId = 99, name = 'T90' })
+assert(costs[1] == nil and costs[2] == 40 and costs[3] == 40 and costs[4] == 40, 'a tank')
+assert(vc:WreckDanger(ground, { instanceId = 98, name = 'Jeep' }) == nil, 'a jeep')
 -- a narrow passage: the second vehicle parks its route behind the claim and drives on once the first is through
 local jeep, d = vehicle(8, 0, 'RM_Truck'), bot(5, 1)
 start('e7', d, { kind = 'enter', vehicle = 8 })

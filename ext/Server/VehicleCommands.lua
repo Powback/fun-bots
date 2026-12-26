@@ -34,6 +34,9 @@ local WRECK_MOVED = 10.0      -- metres: somebody moved it, a vehicle again
 local PARKED_COST = 60.0      -- added per mesh point within PARKED_RADIUS of a vehicle that stands
 local PARKED_RADIUS = 6.0
 local PARKED_ROOM = 8.0       -- metres to the next wall: there is room to pass it (VehicleMovement steers round it)
+local ARMOUR_COST = 40.0      -- added for armour per mesh point that is tight or on a steep edge
+local ARMOUR_ROOM = 3.0       -- metres to the next wall: a tank's own half length
+local ARMOUR_SLOPE = 0.33     -- rise per metre
 local PARKED_SPEED = 1.0      -- m/s: slower stands
 
 local NO_TRANSPORT = { 'heli', 'jet', 'plane', 'chopper', 'f35', 'a10', 'su25', 'ka60', 'mi28', 'ah1', 'uh1', 'boat', 'rhib',
@@ -49,6 +52,7 @@ function VehicleCommands:OnLevelDestroy()
 	self.m_Drives = {} -- command id -> drive
 	self.m_Claims = {} -- narrow edge -> { Vehicle = instanceId, At = time }
 	self.m_Wrecks = {} -- instanceId -> { Pos, Entity }
+	self.m_ArmourMesh, self.m_ArmourDanger = nil, nil
 end
 
 local function _Flat(p_A, p_B)
@@ -116,13 +120,37 @@ function VehicleCommands:Standing(p_Own)
 	return s_List
 end
 
----Extra route costs around vehicles left stuck, and around vehicles that stand where there is no room to pass them (two
+---The tight and the steep points of the mesh cost armour a detour: a tank stood ten minutes on a rubble slope that a jeep
+---climbs, and the way round is 3 % longer. Worked out once per mesh.
+---@param p_Own? ControllableEntity
+---@return table<integer, number>|nil
+function VehicleCommands:_ArmourDanger(p_Mesh, p_Own)
+	local s_Data = p_Own ~= nil and p_Mesh.Points ~= nil and m_Vehicles:GetVehicleByEntity(p_Own) or nil
+	if s_Data == nil or not (m_Vehicles:IsVehicleType(s_Data, VehicleTypes.Tank) or m_Vehicles:IsVehicleType(s_Data, VehicleTypes.IFV)) then return nil end
+	if self.m_ArmourMesh ~= p_Mesh then
+		self.m_ArmourMesh, self.m_ArmourDanger = p_Mesh, {}
+		for l_Index, l_Point in pairs(p_Mesh.Points) do
+			local s_Bad = (l_Point.Clearance or 99.0) < ARMOUR_ROOM
+			for _, l_Edge in ipairs(p_Mesh.Neighbours ~= nil and p_Mesh.Neighbours[l_Index] or {}) do
+				local s_Other = p_Mesh.Points[l_Edge.To]
+				local s_Flat = math.sqrt((s_Other.X - l_Point.X) ^ 2 + (s_Other.Z - l_Point.Z) ^ 2)
+				s_Bad = s_Bad or math.abs(s_Other.Y - l_Point.Y) > ARMOUR_SLOPE * s_Flat
+			end
+			if s_Bad then self.m_ArmourDanger[l_Index] = ARMOUR_COST end
+		end
+	end
+	local s_Copy = {}
+	for l_Index, l_Cost in pairs(self.m_ArmourDanger) do s_Copy[l_Index] = l_Cost end
+	return s_Copy
+end
+
+---Extra route costs around vehicles left stuck, for armour on tight and steep ground, and around vehicles that stand where there is no room to pass them (two
 ---transports left at the end of their rides closed a chicane, and a tank pushed against them for the rest of a round);
 ---nil for none (BotCommands:RouteVehicle).
 ---@param p_Own? ControllableEntity the vehicle that gets the route
 ---@return table<integer, number>|nil
 function VehicleCommands:WreckDanger(p_Mesh, p_Own)
-	local s_Danger = nil
+	local s_Danger = self:_ArmourDanger(p_Mesh, p_Own)
 	for _, l_Pos in ipairs(self:Standing(p_Own)) do
 		for _, l_Index in ipairs(m_NavZones:PointsAround(p_Mesh, l_Pos, PARKED_RADIUS) or {}) do
 			local s_Point = p_Mesh.Points ~= nil and p_Mesh.Points[l_Index] or nil
