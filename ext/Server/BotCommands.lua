@@ -393,15 +393,22 @@ end
 function BotCommands:_StartFire(p_Command, p_Bots, p_Now)
 	local s_Target = PlayerManager:GetPlayerById(math.tointeger(tonumber(p_Command.at) or -1) or -1)
 	if s_Target == nil or s_Target.soldier == nil then return _Status(_Id(p_Command.id), 'failed', 'nobody alive to fire at') end
-	local s_Count = 0
+	local s_Count, s_Why = 0, ''
+	local s_InVehicle = m_Vehicles:FindOutVehicleType(s_Target) ~= VehicleTypes.NoVehicle
 	for _, l_Bot in ipairs(p_Bots) do
-		if l_Bot:ShootAt(s_Target, true) then
+		-- a launcher told to fire at a vehicle lets go of the soldier it shoots at: it kept to him for its whole minute
+		-- in range of an IFV, thirteen orders to fire at that came to nothing
+		if s_InVehicle and l_Bot._ShootPlayer ~= nil and l_Bot._ShootPlayer ~= s_Target then l_Bot:AbortAttack() end
+		if l_Bot:ShootAt(s_Target, true, true) then
 			self.m_Fire[l_Bot.m_Player.id] = { Bot = l_Bot, Target = s_Target,
 				Until = p_Now + math.min(FIRE_MAX, math.max(1.0, tonumber(p_Command.seconds) or 5.0)) }
 			s_Count = s_Count + 1
+		elseif s_InVehicle then
+			s_Why = string.format(' (%.0f m, launcher %s, ready again in %.0f s, action %s)', l_Bot._DistanceToPlayer or -1.0,
+				tostring(l_Bot.m_PrimaryGadget ~= nil and l_Bot.m_PrimaryGadget.name), math.max(0.0, l_Bot._RocketCooldownTimer or 0.0), tostring(l_Bot._ActiveAction))
 		end
 	end
-	return _Status(_Id(p_Command.id), s_Count > 0 and 'done' or 'failed', s_Count .. ' bots firing')
+	return _Status(_Id(p_Command.id), s_Count > 0 and 'done' or 'failed', s_Count .. ' bots firing' .. s_Why)
 end
 
 ---Does a teammate on foot stand right in front of the bot on its way to p_Next? On XP1_001 21 bots of three squads jammed

@@ -34,6 +34,8 @@ package.loaded['__shared/Utilities'] = { GetTime = function() return now end }
 for _, name in ipairs({ 'Vehicles', 'PluginManager', 'NavRoutes', 'NodeCollection', 'PathSwitcher', 'Debug/DebugBridge' }) do package.loaded[name] = {} end
 Config, Registry, Debug = {}, { BOT = {} }, { Server = {} }
 g_BotCommands = {}
+VehicleTypes = { NoVehicle = 0, IFV = 3 }
+package.loaded.Vehicles.FindOutVehicleType = function(_, p) return p.Vehicle or 0 end
 package.loaded.VehicleCommands = setmetatable({}, { __index = function() return function() end end })
 dofile(HERE .. '/ext/Server/BotCommands.lua')
 local c = setmetatable({ m_VehicleCheckFailed = true, m_NextUpdate = 0, m_Commands = {}, m_CoverTaken = {}, m_Fire = {} }, BotCommands)
@@ -61,4 +63,14 @@ now = 6; c:OnBotManagerPreUpdate(0.1)
 assert(bots[1]._ShootPlayer == false and next(c.m_Fire) == nil, 'over')
 c:_Start({ id = 'f2', team = 1, targetKind = 'unit', targetId = 1, kind = 'fire', at = 8 })
 assert(statuses.f2[1] == 'failed', 'nobody there to fire at')
+-- at a vehicle: the bot lets go of the soldier it shoots at, and says why it cannot
+local s_Aborted = false
+bots[1]._ShootPlayer, bots[1].AbortAttack = { id = 77 }, function(self) s_Aborted = true; self._ShootPlayer = nil end
+enemy.Vehicle = VehicleTypes.IFV
+c:_Start({ id = 'f3', team = 1, targetKind = 'unit', targetId = 1, kind = 'fire', at = 9 })
+assert(s_Aborted and statuses.f3[1] == 'done' and bots[1]._ShootPlayer == enemy, 'the vehicle is the target now')
+bots[1].ShootAt = function() return false end
+bots[1]._RocketCooldownTimer, bots[1]._DistanceToPlayer, bots[1].m_PrimaryGadget = 7.0, 90.0, { name = 'RPG7' }
+c:_Start({ id = 'f4', team = 1, targetKind = 'unit', targetId = 1, kind = 'fire', at = 9 })
+assert(statuses.f4[1] == 'failed' and statuses.f4[2]:find('90 m') and statuses.f4[2]:find('ready again in 7 s'), statuses.f4[2])
 print('PASS: move to cover (facing the enemy, one bot per spot, low cover crouched), manoeuvre options, covering fire with an end')

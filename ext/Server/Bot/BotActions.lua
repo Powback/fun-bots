@@ -79,9 +79,10 @@ end
 
 ---@param p_Player Player
 ---@param p_IgnoreYaw boolean
+---@param p_Ordered? boolean told to by a command: it does not hide or run instead
 ---@return boolean
-function Bot:ShootAt(p_Player, p_IgnoreYaw)
-	if p_IgnoreYaw and self._DefendTimer == 0.0 then -- was hit, not in defend-mode, check for special behavior
+function Bot:ShootAt(p_Player, p_IgnoreYaw, p_Ordered)
+	if p_IgnoreYaw and not p_Ordered and self._DefendTimer == 0.0 then -- was hit, not in defend-mode, check for special behavior
 		if self.m_Behavior == BotBehavior.DontShootBackHide then
 			self._ActionTimer = 7.0
 			self._ActiveAction = BotActionFlags.HideOnAttack
