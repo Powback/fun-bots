@@ -33,6 +33,7 @@ local WRECK_RADIUS = 8.0
 local WRECK_MOVED = 10.0      -- metres: somebody moved it, a vehicle again
 local STUCK_COST = 60.0       -- added per mesh point within STUCK_RADIUS of a place where a vehicle got stuck in this round
 local STUCK_RADIUS = 9.0
+local RAM_STUCK_COST = 1000.0 -- added for armour at both ends of a guardrail or barrier it got stuck at: that one does not break
 local PARKED_COST = 60.0      -- added per mesh point within PARKED_RADIUS of a vehicle that stands
 local PARKED_RADIUS = 6.0
 local PARKED_ROOM = 8.0       -- metres to the next wall: there is room to pass it (VehicleMovement steers round it)
@@ -155,6 +156,7 @@ end
 ---@return table<integer, number>|nil
 function VehicleCommands:WreckDanger(p_Mesh, p_Own)
 	local s_Danger = self:_ArmourDanger(p_Mesh, p_Own)
+	local s_Armour, s_Rams = s_Danger ~= nil, {}
 	for _, l_Pos in ipairs(self:Standing(p_Own)) do
 		for _, l_Index in ipairs(m_NavZones:PointsAround(p_Mesh, l_Pos, PARKED_RADIUS) or {}) do
 			local s_Point = p_Mesh.Points ~= nil and p_Mesh.Points[l_Index] or nil
@@ -168,8 +170,12 @@ function VehicleCommands:WreckDanger(p_Mesh, p_Own)
 		for _, l_Index in ipairs(m_NavZones:PointsAround(p_Mesh, l_Pos, STUCK_RADIUS) or {}) do
 			s_Danger = s_Danger or {}
 			s_Danger[l_Index] = (s_Danger[l_Index] or 0) + STUCK_COST
+			for _, l_Edge in ipairs(s_Armour and p_Mesh.Neighbours ~= nil and p_Mesh.Neighbours[l_Index] or {}) do
+				if l_Edge.Ram then s_Rams[l_Index], s_Rams[l_Edge.To] = true, true end
+			end
 		end
 	end
+	for l_Index in pairs(s_Rams) do s_Danger[l_Index] = (s_Danger[l_Index] or 0) + RAM_STUCK_COST end
 	for l_Id, l_Wreck in pairs(self.m_Wrecks) do
 		local s_Ok, s_Pos = pcall(function() return l_Wreck.Entity.transform.trans end)
 		if not s_Ok or s_Pos == nil or s_Pos:Distance(l_Wreck.Pos) > WRECK_MOVED then
