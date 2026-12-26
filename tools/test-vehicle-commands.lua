@@ -105,6 +105,11 @@ local ground = { Points = { { X = 0, Y = 0, Z = 0, Clearance = 9 }, { X = 10, Y 
 local costs = vc:WreckDanger(ground, { instanceId = 99, name = 'T90' })
 assert(costs[1] == nil and costs[2] == 40 and costs[3] == 40 and costs[4] == 40, 'a tank')
 assert(vc:WreckDanger(ground, { instanceId = 98, name = 'Jeep' }) == nil, 'a jeep')
+-- a road too narrow for a tank costs it a detour, not where a wide one runs between the same points
+local roads = { Neighbours = { { { To = 2, Clearance = 1.6 }, { To = 3, Clearance = 4.0 }, { To = 3, Clearance = 1.6 } }, { { To = 1, Clearance = 1.6 } }, { { To = 1 } } } }
+costs = vc:TankRoads(roads, { instanceId = 99, name = 'T90' })
+assert(costs[1][2] == 120 and costs[2][1] == 120 and costs[1][3] == nil and costs[3] == nil, 'narrow roads')
+assert(vc:TankRoads(roads, { instanceId = 98, name = 'Jeep' }) == nil, 'a jeep fits')
 -- stuck at a barrier, or often in a guessed gap: vehicles that would go through keep away from both its ends from then on
 local rail = { Points = { [10] = { X = 10, Y = 0, Z = 0, Clearance = 9 }, [40] = { X = 40, Y = 0, Z = 0, Clearance = 9 } },
 	Neighbours = { [10] = { { To = 40, Unsure = 1, Mask = 6 } }, [40] = { { To = 10, Unsure = 1, Mask = 6 } } } }

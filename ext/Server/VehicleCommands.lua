@@ -40,6 +40,8 @@ local PARKED_ROOM = 8.0       -- metres to the next wall: there is room to pass 
 local ARMOUR_COST = 40.0      -- added for armour per mesh point that is tight or on a steep edge
 local ARMOUR_ROOM = 3.0       -- metres to the next wall: a tank's own half length
 local ARMOUR_SLOPE = 0.33     -- rise per metre
+local TANK_ROOM = 2.0         -- metres beside the line: a tank is 3.7 m wide
+local TANK_COST = 120.0       -- added for a tank per road with less than that
 local ASIDE_EVERY = 1.5       -- seconds between two calls to the soldiers in the way
 local PARKED_SPEED = 1.0      -- m/s: slower stands
 
@@ -59,6 +61,7 @@ function VehicleCommands:OnLevelDestroy()
 	self.m_StuckAt = {} -- Vec3[]: a ramp on XP1_001 stopped jeeps and tanks alike, seven times in one round
 	self.m_StuckTimes = {} -- ... and how often
 	self.m_ArmourMesh, self.m_ArmourDanger = nil, nil
+	self.m_TankMesh, self.m_TankRoads = nil, nil
 end
 
 local function _Flat(p_A, p_B)
@@ -148,6 +151,28 @@ function VehicleCommands:_ArmourDanger(p_Mesh, p_Own)
 	local s_Copy = {}
 	for l_Index, l_Cost in pairs(self.m_ArmourDanger) do s_Copy[l_Index] = l_Cost end
 	return s_Copy
+end
+
+---Roads a tank is too wide for cost it a detour. The bake plans for transports: on XP1_001 four Abrams in five slid off a
+---ledge with 1.6 m beside the line, into a pit it took minutes to leave, where every LAV got through.
+---@param p_Own? ControllableEntity
+---@return table<integer, table<integer, number>>|nil metres added per direction of a road (NavZones:Route)
+function VehicleCommands:TankRoads(p_Mesh, p_Own)
+	local s_Data = p_Own ~= nil and p_Mesh.Neighbours ~= nil and m_Vehicles:GetVehicleByEntity(p_Own) or nil
+	if s_Data == nil or not m_Vehicles:IsVehicleType(s_Data, VehicleTypes.Tank) then return nil end
+	if self.m_TankMesh ~= p_Mesh then
+		self.m_TankMesh, self.m_TankRoads = p_Mesh, {}
+		for l_From, l_Edges in pairs(p_Mesh.Neighbours) do
+			local s_Costs, s_Seen = {}, {}
+			for _, l_Edge in ipairs(l_Edges) do
+				-- of two roads between the same points the first is the one driven (NavZones:Positions)
+				if not s_Seen[l_Edge.To] and (l_Edge.Clearance or 99.0) < TANK_ROOM then s_Costs[l_Edge.To] = TANK_COST end
+				s_Seen[l_Edge.To] = true
+			end
+			self.m_TankRoads[l_From] = next(s_Costs) ~= nil and s_Costs or nil
+		end
+	end
+	return self.m_TankRoads
 end
 
 ---Extra route costs around vehicles left stuck, for armour on tight and steep ground, and around vehicles that stand where there is no room to pass them (two

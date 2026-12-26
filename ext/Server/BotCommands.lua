@@ -504,9 +504,13 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 		local l_Point = s_Mesh.Points[l_Index]
 		local s_Dx, s_Dz = l_Point.X - s_Here.x, l_Point.Z - s_Here.z
 		local s_D = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
+		-- not a scrap of ground with a guessed gap as its only way: a Humvee in its shed was sent to one behind the
+		-- wall beside it, five rounds out of five
+		local s_Ways = s_Mesh.Neighbours ~= nil and s_Mesh.Neighbours[l_Index] or {}
+		local s_Joined = #s_Ways ~= 1 or not s_Ways[1].Unsure
 		-- and not up a slope steeper than a transport climbs (engine climb test: ~0.25-0.3 from a standstill): a
 		-- transport that slid off a road (attempt 82, (-5,154,139)) was re-routed to a point 6 m up a 0.6 grade
-		if s_D > VEHICLE_HULL + 0.5 and s_D <= VEHICLE_ATTACH and math.abs(l_Point.Y - s_Here.y) <= 2.5
+		if s_Joined and s_D > VEHICLE_HULL + 0.5 and s_D <= VEHICLE_ATTACH and math.abs(l_Point.Y - s_Here.y) <= 2.5
 			and (l_Point.Y - s_Here.y) / s_D <= VEHICLE_ATTACH_GRADE then
 			local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_D
 			local s_Entry = { Index = l_Index, D = s_D }
@@ -555,7 +559,7 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
 			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
 	end
-	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class)
+	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class, m_VehicleCommands:TankRoads(s_Mesh, s_Vehicle))
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
 	if (s_First.X - s_Here.x) ^ 2 + (s_First.Z - s_Here.z) ^ 2 > 9.0 then

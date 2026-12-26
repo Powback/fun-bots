@@ -91,6 +91,14 @@ package.loaded.VehicleCommands.WreckDanger = function() return { [5] = 1000 } en
 pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))
 assert(pts and pts[1].Position.x ~= 20, 'not from the far side of the barrier')
 package.loaded.VehicleCommands.WreckDanger = nil
+-- the clear one is a scrap with a guessed gap as its only way: not from there
+MESH.Neighbours = { { { To = 4 } }, { { To = 4 } }, {}, { { To = 1 }, { To = 2 } }, { { To = 1, Unsure = 3 } } }
+pts = executor:RouteVehicle(bot(4, -6), Vec3(380, 160, 0))
+assert(pts and pts[1].Position.x ~= 20, 'not from a scrap behind a guessed gap')
+MESH.Neighbours[5][2] = { To = 4 }
+pts = executor:RouteVehicle(bot(4, -6), Vec3(380, 160, 0))
+assert(pts and pts[1].Position.x == 20, 'a road leads there')
+MESH.Neighbours = nil
 -- every candidate blocked: the closest point, as before
 RaycastManager = { CollisionRaycast = function(_, a, b) return { { position = b } } end }
 pts = executor:RouteVehicle(bot(10, -10), Vec3(380, 160, 0))
