@@ -858,6 +858,44 @@ function BotCommands:_ClearJams(p_Now)
 	end
 end
 
+local ASIDE_AHEAD = 10.0 -- metres from a vehicle: a bot that only stands there steps out of its way...
+local ASIDE_LINE = 2.5   -- ...when it stands this near the vehicle's line
+local ASIDE_TO = 4.0     -- ...to this far from it
+local ASIDE_SNAP = 1.5   -- metres: walkable ground this near to the place
+
+---Bots of the driver's team that stand in front of or behind his vehicle step aside. They held the ground they were told to
+---hold, a driver never runs over one that near, and so three of eleven rides stood before a waiting squad.
+---@param p_Driver Bot
+function BotCommands:_StepAside(p_Driver, p_Vehicle)
+	local s_Mesh = m_NavZones:GetMesh()
+	if s_Mesh == nil then return end
+	local s_Here, s_Forward = p_Vehicle.transform.trans, p_Vehicle.transform.forward
+	for _, l_Bot in ipairs(m_BotManager:GetBots()) do
+		local s_Player = l_Bot.m_Player
+		local s_Soldier = s_Player ~= nil and s_Player.soldier or nil
+		if s_Soldier ~= nil and l_Bot ~= p_Driver and s_Player.teamId == p_Driver.m_Player.teamId and l_Bot._RemoteWalk ~= nil
+			and l_Bot._CommandFollow == nil and #l_Bot._FollowWayPoints == 0 and s_Player.attachedControllable == nil then
+			local s_Pos = s_Soldier.worldTransform.trans
+			local s_Dx, s_Dz = s_Pos.x - s_Here.x, s_Pos.z - s_Here.z
+			local s_Side = s_Dx * s_Forward.z - s_Dz * s_Forward.x
+			if math.abs(s_Dx * s_Forward.x + s_Dz * s_Forward.z) < ASIDE_AHEAD and math.abs(s_Side) < ASIDE_LINE and math.abs(s_Pos.y - s_Here.y) < 3.0 then
+				for _, l_Sign in ipairs(s_Side >= 0.0 and { 1, -1 } or { -1, 1 }) do
+					local s_Move = l_Sign * ASIDE_TO - s_Side
+					local s_To = Vec3(s_Pos.x + s_Forward.z * s_Move, s_Pos.y, s_Pos.z - s_Forward.x * s_Move)
+					local s_Point = m_NavZones:Closest(s_Mesh, s_To)
+					s_Point = s_Point ~= nil and s_Mesh.Points[s_Point] or nil
+					if s_Point ~= nil and math.abs(s_Point.Y - s_Pos.y) < 1.0
+						and math.sqrt((s_Point.X - s_To.x) ^ 2 + (s_Point.Z - s_To.z) ^ 2) < (s_Point.Clearance or 0.0) + ASIDE_SNAP then
+						l_Bot._TargetPoint, l_Bot._NextTargetPoint = nil, nil
+						l_Bot._FollowWayPoints = { { SpeedMode = BotMoveSpeeds.Normal, Position = Vec3(s_To.x, s_Point.Y, s_To.z) } }
+						break
+					end
+				end
+			end
+		end
+	end
+end
+
 function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 	-- the live engine's verdict on the vehicle mesh, a few hundred rays per pass until it is done
 	if not self.m_VehicleCheckFailed then
@@ -1010,7 +1048,8 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 end
 
 m_VehicleCommands:Init({ Command = _Command, Carries = _Carries, Status = _Status,
-	Route = function(p_Bot, p_End, p_Park) return BotCommands:RouteVehicle(p_Bot, p_End, p_Park) end })
+	Route = function(p_Bot, p_End, p_Park) return BotCommands:RouteVehicle(p_Bot, p_End, p_Park) end,
+	StepAside = function(p_Driver, p_Vehicle) return BotCommands:_StepAside(p_Driver, p_Vehicle) end })
 
 if g_BotCommands == nil then
 	---@type BotCommands

@@ -39,12 +39,13 @@ local PARKED_ROOM = 8.0       -- metres to the next wall: there is room to pass 
 local ARMOUR_COST = 40.0      -- added for armour per mesh point that is tight or on a steep edge
 local ARMOUR_ROOM = 3.0       -- metres to the next wall: a tank's own half length
 local ARMOUR_SLOPE = 0.33     -- rise per metre
+local ASIDE_EVERY = 1.5       -- seconds between two calls to the soldiers in the way
 local PARKED_SPEED = 1.0      -- m/s: slower stands
 
 local NO_TRANSPORT = { 'heli', 'jet', 'plane', 'chopper', 'f35', 'a10', 'su25', 'ka60', 'mi28', 'ah1', 'uh1', 'boat', 'rhib',
 	'static', 'tow', 'kornet', 'mortar', 'aa' }
 
----@param p_Commands { Command: function, Carries: function, Status: function, Route: function } BotCommands' own helpers
+---@param p_Commands { Command: function, Carries: function, Status: function, Route: function, StepAside: function|nil } BotCommands' own helpers
 function VehicleCommands:Init(p_Commands)
 	self.m_Do = p_Commands
 	self:OnLevelDestroy()
@@ -287,6 +288,10 @@ function VehicleCommands:_Progress(p_Drive, p_Now)
 	local s_Vehicle, s_Seat = _Seat(s_Bot)
 	if s_Vehicle ~= p_Drive.Vehicle or s_Seat ~= 0 then return 'failed', 'no longer the driver' end
 	local s_Here = s_Vehicle.transform.trans
+	if (s_Bot._RemoteYieldBlocked or s_Bot._RemoteBehind == 'mate' and p_Now - (s_Bot._RemoteBehindAt or -10.0) < 1.0) and p_Now - (p_Drive.AsideAt or -10.0) > ASIDE_EVERY then
+		p_Drive.AsideAt = p_Now
+		if self.m_Do.StepAside ~= nil then self.m_Do.StepAside(s_Bot, s_Vehicle) end
+	end
 	if self:_Narrow(p_Drive, s_Here, p_Now) then return nil end
 	local s_Points = s_Bot._FollowWayPoints
 	if _Flat(s_Here, p_Drive.Reach) <= ARRIVED or (p_Drive.Near ~= nil and _Flat(s_Here, p_Drive.Target) <= p_Drive.Near) then
