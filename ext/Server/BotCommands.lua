@@ -435,14 +435,6 @@ local VEHICLE_ATTACH_GRADE = 0.3 -- the first point may not be further up than t
 local ATTACH_RAYS = 6        -- clear-line checks per route at most
 local VEHICLE_PROGRESS = 70.0 -- metres closer to the objective a ride must get, or it is not worth mounting
 
----A route for the vehicle p_Bot drives, over the vehicle mesh (the bake's drivable ground), to the drivable point
----closest to p_End inside the part the vehicle can reach: points, the point actually reached, and a note.
----nil + reason without one. The way-points start with the mesh entry point (the route's corners do not include
----it) and keep every baked corner.
----p_Park: the vehicle is left there, so it ends where others can pass.
-function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
-	local s_Mesh = m_NavZones:GetVehicleMesh()
-	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no vehicle mesh on this level' end
 local PARK_RANGE = 30.0        -- metres round the end of the drivable ground a vehicle that stays there looks for a place
 local PARK_ROOM = 6.0          -- metres to the next wall: others get past
 local PARK_WEIGHT = 5.0        -- metres of walking one metre of missing room is worth
@@ -468,6 +460,14 @@ local function _ParkingPlace(p_Mesh, p_Closest, p_End, p_Parts, p_Standing)
 end
 
 
+---A route for the vehicle p_Bot drives, over the vehicle mesh (the bake's drivable ground), to the drivable point
+---closest to p_End inside the part the vehicle can reach: points, the point actually reached, and a note.
+---nil + reason without one. The way-points start with the mesh entry point (the route's corners do not include
+---it) and keep every baked corner.
+---p_Park: the vehicle is left there, so it ends where others can pass.
+function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
+	local s_Mesh = m_NavZones:GetVehicleMesh()
+	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no vehicle mesh on this level' end
 	local s_Player = p_Bot.m_Player
 	local s_Vehicle = s_Player and s_Player.controlledControllable
 	if s_Vehicle == nil or s_Vehicle == s_Player.soldier or s_Player.controlledEntryId ~= 0 then
@@ -531,6 +531,7 @@ end
 	local s_Parts = m_NavZones:ClassParts(s_Mesh, s_Class)
 	local s_To = _ClosestInPart(s_Mesh, s_Parts[s_From], p_End, s_Parts)
 	if s_To == nil or s_To == s_From then return nil, 'no useful reachable vehicle route' end
+	if p_Park then s_To = _ParkingPlace(s_Mesh, s_To, p_End, s_Parts, m_VehicleCommands:Standing(s_Vehicle)) end
 	local s_Last = s_Mesh.Points[s_To]
 	local s_StartDistance = math.sqrt((s_Here.x - p_End.x) ^ 2 + (s_Here.z - p_End.z) ^ 2)
 	local s_EndDistance = math.sqrt((s_Last.X - p_End.x) ^ 2 + (s_Last.Z - p_End.z) ^ 2)
@@ -538,7 +539,6 @@ end
 		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
 			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
 	end
-	if p_Park then s_To = _ParkingPlace(s_Mesh, s_To, p_End, s_Parts, m_VehicleCommands:Standing(s_Vehicle)) end
 	-- Plugin hook: extra costs per mesh point (e.g. round vehicles left stuck on a road), nil for none.
 	-- Hook receives (vehicleMesh) and returns a point index -> cost table.
 	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh) or m_VehicleCommands:WreckDanger(s_Mesh, s_Vehicle)
@@ -769,6 +769,21 @@ end
 ---launcher range (Config.MaxShootDistanceRocket). Attempt 37 ran 88 minutes with 0 AT shots; this says whether
 ---the two ever meet, before anything about aiming or firing is changed.
 local AT_CENSUS_EVERY = 30.0
+
+---Who sits in an armoured vehicle, for the log: per seat the bot, the part it aims, its target, on target or not, updates on the trigger.
+local function _Crew(p_Vehicle)
+	local s_Text = {}
+	for l_Seat = 0, math.min(p_Vehicle.entryCount, 4) - 1 do
+		local s_Player = p_Vehicle:GetPlayerInEntry(l_Seat)
+		local s_Bot = s_Player ~= nil and m_BotManager:GetBotByName(s_Player.name) or nil
+		if s_Bot ~= nil then
+			s_Text[#s_Text + 1] = string.format('%d %s part %s target %s%s fired %d', l_Seat, s_Player.name, tostring(s_Bot._VehicleMovableId),
+				tostring(s_Bot._ShootPlayer and s_Bot._ShootPlayer.name), s_Bot._VehicleReadyToShoot and ' aimed' or '', s_Bot._VehicleShots or 0)
+		end
+	end
+	return table.concat(s_Text, '; ')
+end
+
 function BotCommands:_AtCensus()
 	local s_Range = Config.MaxShootDistanceRocket or 150
 	for _, l_Team in ipairs({ TeamId.Team1, TeamId.Team2 }) do
@@ -789,6 +804,9 @@ function BotCommands:_AtCensus()
 			local s_Driver = s_C:GetPlayerInEntry(0)
 			if s_Driver ~= nil and s_Driver.teamId ~= l_Team then
 				s_Vehicles[#s_Vehicles + 1] = { Name = tostring(m_Vehicles:GetVehicleNameOfEntity(s_C)), Pos = s_C.transform.trans }
+				if m_Vehicles:IsArmoredVehicleType(m_Vehicles:FindOutVehicleType(s_Driver)) then
+					m_Logger:Write(string.format('crew of the %s at (%.0f,%.0f): %s', s_Vehicles[#s_Vehicles].Name, s_C.transform.trans.x, s_C.transform.trans.z, _Crew(s_C)))
+				end
 			end
 			s_Entity = s_Iterator:Next()
 		end

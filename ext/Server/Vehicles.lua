@@ -8,6 +8,42 @@ local m_Utilities = require('__shared/Utilities')
 ---@type Logger
 local m_Logger = Logger("Vehicles", Debug.Server.VEHICLES)
 
+-- The figures of VehicleData that belong to a seat, and what a seat without a gun has.
+local SEAT_FIELDS = { Parts = -1, Speed = 350, Drop = 9.81, Offset = false, AimOffset = false }
+---@type table<string, table<string, table>> the stock figures of a vehicle whose seats another mod changed
+local s_StockSeats = {}
+
+---Another mod gave the guns of a vehicle to other seats (FunBots:VehicleSeats). p_Seats[i]: the stock seat (1 = the
+---driver) whose gun seat i has now, 0 for none; seats it does not name keep theirs. Always from the stock figures, so
+---it can be sent again.
+---@param p_Name string
+---@param p_Seats integer[]
+function Vehicles:SetSeats(p_Name, p_Seats)
+	local s_Data = VehicleData[p_Name]
+	if s_Data == nil or type(p_Seats) ~= 'table' then return end
+	local s_Stock = s_StockSeats[p_Name]
+	if s_Stock == nil then
+		s_Stock = {}
+		for l_Field, _ in pairs(SEAT_FIELDS) do s_Stock[l_Field] = s_Data[l_Field] end
+		s_StockSeats[p_Name] = s_Stock
+	end
+	for l_Field, l_None in pairs(SEAT_FIELDS) do
+		if s_Stock[l_Field] ~= nil then
+			local s_New = {}
+			for l_Seat = 1, math.max(#s_Stock[l_Field], #p_Seats) do
+				local s_From = math.floor(tonumber(p_Seats[l_Seat]) or l_Seat)
+				local s_Value = s_Stock[l_Field][s_From]
+				if s_Value == nil then s_Value = l_None or Vec3(0, 0, 0) end
+				s_New[l_Seat] = s_Value
+			end
+			s_Data[l_Field] = s_New
+		end
+	end
+	-- the seats it names are the crew's
+	if s_Data.FirstPassengerSeat ~= nil then s_Data.FirstPassengerSeat = math.max(s_Data.FirstPassengerSeat, #p_Seats + 1) end
+	m_Logger:Write('seats of ' .. p_Name .. ' set by another mod')
+end
+
 -- The cast VehicleEntityData(data) costs ~150 µs, reading the guid ~2 µs. The data of a vehicle never changes,
 -- so the name is cached per data-instance.
 ---@type table<string, string>

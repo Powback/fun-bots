@@ -147,6 +147,7 @@ function VehicleAttacking:UpdateAttackingVehicle(p_DeltaTime, p_Bot)
 end
 
 function VehicleAttacking:Fire(p_Bot)
+	p_Bot._VehicleShots = (p_Bot._VehicleShots or 0) + 1 -- updates on the trigger, for the log (BotCommands:_AtCensus)
 	p_Bot._SoundTimer = 0.0
 	p_Bot:_SetInput(EntryInputActionEnum.EIAFire, 1)
 end
