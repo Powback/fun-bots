@@ -24,6 +24,7 @@ package.preload['BotManager'] = function() return {} end
 package.preload['BotSpawner'] = function() return {} end
 package.preload['__shared/Utilities'] = function() return { GetTime = function() return 0 end } end
 package.preload['PluginManager'] = function() return { CallHook = function() return nil end, Register = function() end } end
+package.preload['NavRoutes'] = function() return {} end
 package.preload['Vehicles'] = function() return { GetVehicleByEntity = function() return nil end, GetVehicleNameOfEntity = function(_, e) return e.name end } end
 
 -- the vehicle mesh: three points on a line, the last in another part; routes are the pair, corners one bend

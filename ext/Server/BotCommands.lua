@@ -43,6 +43,8 @@ local m_BotManager = require('BotManager')
 local m_Vehicles = require('Vehicles')
 ---@type NavZones
 local m_NavZones = require('NavZones')
+---@type NavRoutes
+local m_NavRoutes = require('NavRoutes')
 ---@type Utilities
 local m_Utilities = require('__shared/Utilities')
 ---@type PluginManager
@@ -170,6 +172,61 @@ end
 -- walk mesh islands already reported, per mesh and pair of parts (logged once each)
 local m_IslandReports = setmetatable({}, { __mode = 'k' })
 
+-- A jam: soldiers who stand in a narrow place (a corridor, a doorway, a staircase) make it longer for everybody who is
+-- not in it yet, so the next squads take another way instead of queueing up behind them. Each one standing there adds
+-- JAM_COST metres to the points up to JAM_RANGE around him, from JAM_SOLDIERS on. Measured on XP1_001: thirty bots of
+-- both teams stood in one corridor 2.5 m wide for five minutes and the squads behind them kept walking in.
+local JAM_CLEARANCE = 2.0  -- metres from the point to the next wall: wider ground is passed by
+local JAM_RANGE = 4.0
+local JAM_SOLDIERS = 3
+local JAM_COST = 5.0
+local JAM_SPEED = 0.7      -- m/s: slower than this he stands
+local JAM_INTERVAL = 2.0   -- seconds one count is used
+local JAM_WAITS = 2        -- times STUCK_TIME a bot waits in a jam before it looks (once) for a way round
+local m_Jams = { Mesh = nil, Time = -math.huge, Costs = {} }
+
+---Metres per point of the walk mesh that a jam adds (JAM_*). Soldiers of both teams count.
+local function _Jams(p_Mesh)
+	local s_Now = m_Utilities:GetTime()
+	if m_Jams.Mesh == p_Mesh and s_Now >= m_Jams.Time and s_Now - m_Jams.Time < JAM_INTERVAL then return m_Jams.Costs end
+	local s_Counts = {}
+	for _, l_Player in pairs(PlayerManager:GetPlayers()) do
+		local s_Soldier = l_Player.soldier
+		if s_Soldier ~= nil and l_Player.attachedControllable == nil then
+			local s_Velocity = PhysicsEntity(s_Soldier).velocity
+			if s_Velocity.x * s_Velocity.x + s_Velocity.z * s_Velocity.z < JAM_SPEED * JAM_SPEED then
+				local s_Pos = s_Soldier.worldTransform.trans
+				for _, l_Index in ipairs(m_NavZones:PointsAround(p_Mesh, s_Pos, JAM_RANGE)) do
+					local l_Point = p_Mesh.Points[l_Index]
+					if l_Point.Clearance < JAM_CLEARANCE and math.abs(l_Point.Y - s_Pos.y) < 1.5
+						and (l_Point.X - s_Pos.x) ^ 2 + (l_Point.Z - s_Pos.z) ^ 2 <= JAM_RANGE * JAM_RANGE then
+						s_Counts[l_Index] = (s_Counts[l_Index] or 0) + 1
+					end
+				end
+			end
+		end
+	end
+	local s_Costs = {}
+	for l_Index, l_Count in pairs(s_Counts) do
+		if l_Count >= JAM_SOLDIERS then s_Costs[l_Index] = l_Count * JAM_COST end
+	end
+	m_Jams = { Mesh = p_Mesh, Time = s_Now, Costs = s_Costs }
+	return s_Costs
+end
+
+---What the bot's way costs more per point: jams, and where its team was killed lately (NavRoutes:Danger, as on the
+---bots' own ways: some lives ignore it).
+local function _WayCosts(p_Bot, p_Mesh)
+	local s_Jams = _Jams(p_Mesh)
+	local s_Danger = m_NavRoutes:Danger(p_Bot.m_RouteSeed, p_Bot.m_Player.teamId)
+	if s_Danger == nil then return s_Jams end
+	if next(s_Jams) == nil then return s_Danger end
+	local s_Costs = {}
+	for l_Index, l_Metres in pairs(s_Danger) do s_Costs[l_Index] = l_Metres end
+	for l_Index, l_Metres in pairs(s_Jams) do s_Costs[l_Index] = (s_Costs[l_Index] or 0.0) + l_Metres end
+	return s_Costs
+end
+
 ---p_Flat: p_End came from a 2D map point (see _ClosestInPart).
 local function _Route(p_Bot, p_End, p_Flat)
 	local s_Mesh = m_NavZones:GetMesh()
@@ -235,7 +292,7 @@ local function _Route(p_Bot, p_End, p_Flat)
 		end
 	end
 
-	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed)
+	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, _WayCosts(p_Bot, s_Mesh))
 	if s_Route == nil then return nil, 'no route over the nav-mesh' end
 
 	-- Every way-point remembers the mesh connection it belongs to (From-To): a bot stuck on it reports that
@@ -788,6 +845,18 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 					l_Entry.Crowd = (l_Entry.Crowd or 0) + 1
 					l_Entry.AnchorTime = s_Now
 					s_Walking = s_Walking + 1
+					if l_Entry.Crowd == JAM_WAITS then
+						-- the jam doesn't clear: another way, if there is one that does not lead through it again
+						local s_Points = _Route(s_Bot, l_Entry.Target or l_Entry.End, l_Entry.Flat)
+						local s_Same = s_Points == nil
+						for _, l_Point in ipairs(s_Points or {}) do
+							s_Same = s_Same or (l_Point.EdgeFrom ~= nil and l_Point.EdgeFrom == s_Next.EdgeFrom and l_Point.EdgeTo == s_Next.EdgeTo)
+						end
+						if not s_Same then
+							_Command(s_Bot, l_Id, s_Points, l_Entry.Options)
+							l_Entry.Waypoint, l_Entry.BestDistance = nil, nil
+						end
+					end
 				elseif not s_Next or s_Now - l_Entry.AnchorTime > STUCK_TIME then
 					-- No progress on this connection: give it up for everyone (penalty, removed once NavDynamic's
 					-- raycast finds geometry in the way), and route the bot around it. After MAX_REROUTES it
