@@ -40,6 +40,8 @@ PluginManager = class('PluginManager')
 --      FunBots:VehicleSeats       (name, seats)               a mod that changes who sits where: seats[i] is the
 --                                                             stock seat (1 = the driver) whose gun seat i has now,
 --                                                             0: none. name = the vehicle's key in VehicleData
+--      FunBots:SquadSize          (bots)                      a mod with bigger squads: bots per squad before the
+--                                                             next one opens (Registry.BOT_SPAWN.SQUAD_SIZE)
 --      FunBots:DebugMode          (routes, targets)           BotDebugPublisher on/off (renew every few seconds)
 --      FunBots:BotStateMode       (seconds)                   BotState samples every that many s (0: off; renew
 --                                                             within 30 s)
@@ -298,6 +300,13 @@ function PluginManager:RegisterRemoteEvents()
 	end)
 	Events:Subscribe('FunBots:VehicleSeats', self, function(_, p_Name, p_Seats)
 		require('Vehicles'):SetSeats(p_Name, p_Seats)
+	end)
+	Events:Subscribe('FunBots:SquadSize', self, function(_, p_Bots)
+		local s_Bots = math.tointeger(tonumber(p_Bots)) -- a number from another mod is a float
+		if s_Bots ~= nil and s_Bots >= 1 and s_Bots ~= Registry.BOT_SPAWN.SQUAD_SIZE then
+			Registry.BOT_SPAWN.SQUAD_SIZE = s_Bots
+			m_Logger:Write('squads of ' .. s_Bots .. ' bots, set by another mod')
+		end
 	end)
 
 	-- A lease of another mod answers the spawn hook, and its spawn requests go out as events.
