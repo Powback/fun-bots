@@ -81,9 +81,11 @@ truck.transform.trans = Vec3(10, 0, 0); vc:Update(101)
 for t = 102, 260 do truck.transform.trans = Vec3(10 + t % 2, 0, 0); vc:Update(t) end
 assert(statuses.d3[1] == 'failed' and statuses.d3[2]:find('stuck at') and routes == 3, tostring(statuses.d3[2]) .. routes)
 local danger = vc:WreckDanger({})
-assert(danger and (danger[10] or danger[11]) == 500)
+assert(danger and (danger[10] or danger[11]) >= 500)
 truck.transform.trans = Vec3(40, 0, 0)
-assert(vc:WreckDanger({}) == nil, 'moved: no wreck any more')
+danger = vc:WreckDanger({})
+assert((danger[10] or danger[11]) == 60 and danger[40] == nil, 'moved: no wreck any more, but a place to keep away from')
+vc.m_StuckAt = {}
 -- a vehicle that stands where the road is narrow costs the others a way round, not the vehicle itself and not on open
 -- ground, and not one that drives or a beacon
 local points = { [40] = { Clearance = 3.0, Y = 0 } }

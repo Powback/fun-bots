@@ -31,6 +31,8 @@ local NARROW_STALE = 5.0      -- seconds without a refresh after which a claim i
 local WRECK_COST = 500.0      -- added per mesh point within WRECK_RADIUS of a vehicle left stuck
 local WRECK_RADIUS = 8.0
 local WRECK_MOVED = 10.0      -- metres: somebody moved it, a vehicle again
+local STUCK_COST = 60.0       -- added per mesh point within STUCK_RADIUS of a place where a vehicle got stuck in this round
+local STUCK_RADIUS = 9.0
 local PARKED_COST = 60.0      -- added per mesh point within PARKED_RADIUS of a vehicle that stands
 local PARKED_RADIUS = 6.0
 local PARKED_ROOM = 8.0       -- metres to the next wall: there is room to pass it (VehicleMovement steers round it)
@@ -52,6 +54,7 @@ function VehicleCommands:OnLevelDestroy()
 	self.m_Drives = {} -- command id -> drive
 	self.m_Claims = {} -- narrow edge -> { Vehicle = instanceId, At = time }
 	self.m_Wrecks = {} -- instanceId -> { Pos, Entity }
+	self.m_StuckAt = {} -- Vec3[]: a ramp on XP1_001 stopped jeeps and tanks alike, seven times in one round
 	self.m_ArmourMesh, self.m_ArmourDanger = nil, nil
 end
 
@@ -158,6 +161,12 @@ function VehicleCommands:WreckDanger(p_Mesh, p_Own)
 				s_Danger = s_Danger or {}
 				s_Danger[l_Index] = (s_Danger[l_Index] or 0) + PARKED_COST
 			end
+		end
+	end
+	for _, l_Pos in ipairs(self.m_StuckAt) do
+		for _, l_Index in ipairs(m_NavZones:PointsAround(p_Mesh, l_Pos, STUCK_RADIUS) or {}) do
+			s_Danger = s_Danger or {}
+			s_Danger[l_Index] = (s_Danger[l_Index] or 0) + STUCK_COST
 		end
 	end
 	for l_Id, l_Wreck in pairs(self.m_Wrecks) do
@@ -292,6 +301,9 @@ function VehicleCommands:_Progress(p_Drive, p_Now)
 	p_Drive.Moved = p_Drive.Moved or s_Here:Distance(p_Drive.Start) >= DRIVE_MOVED
 	if #s_Points > 0 and p_Now - p_Drive.ProgressAt <= ((p_Drive.Moved or p_Drive.Reroutes > 0) and DRIVE_STUCK or DRIVE_START) then return nil end
 	local s_Where = string.format('at (%.0f, %.0f, %.0f), %.0f m from the point', s_Here.x, s_Here.y, s_Here.z, _Flat(s_Here, p_Drive.Target))
+	local s_New = true
+	for _, l_Pos in ipairs(self.m_StuckAt) do s_New = s_New and _Flat(l_Pos, s_Here) > STUCK_RADIUS end
+	if s_New then self.m_StuckAt[#self.m_StuckAt + 1] = s_Here:Clone() end
 	if p_Drive.Reroutes < DRIVE_REROUTES then
 		p_Drive.Reroutes = p_Drive.Reroutes + 1
 		if self:_Route(p_Drive, p_Now) ~= nil then
