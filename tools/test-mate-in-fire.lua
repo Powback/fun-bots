@@ -40,7 +40,17 @@ assert(check(at(48, 0, 5), { 50, 0, 0 }), 'a mate next to the target of a rocket
 assert(not check(at(30, 0, 9), { 50, 0, 0 }), 'nobody near it')
 assert(check(at(2, 0, 0.9), { 50, 0, 0 }), 'at the shoulder of the man in front')
 assert(check(at(-30, 0, 9), { 9, 0, 0 }), 'a rocket at 9 m')
+-- something in front of the launcher, though the target is in sight; a rifle does not mind
+Vec3 = function(x, y, z) return { x = x, y = y, z = z } end
+RayCastFlags = { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 4 }
+local wall = 3.0 -- a wall at x = 3, up to 1.3 m high
+RaycastManager = { CollisionRaycast = function(_, a, b) return a.x < wall and b.x > wall and a.y < 1.3 and { { position = b } } or {} end }
+assert(check(at(-30, 0, 9), { 50, 0, 0 }), 'a rocket over a sill')
+wall = 20.0
+assert(not check(at(-30, 0, 9), { 50, 0, 0 }), 'a wall 20 m away')
+wall = 3.0
 bot.m_ActiveWeapon = { type = WeaponTypes.Assault }
+assert(not check(at(-30, 0, 9), { 50, 0, 0 }), 'a rifle over a sill')
 assert(not check(at(48, 0, 5), { 50, 0, 0 }), 'a rifle there')
 mates = { me, at(2, 0, 0) }
 assert(not bot:IsMateInFire({ x = 50, y = 0, z = 0 }), 'one answer holds for a moment')

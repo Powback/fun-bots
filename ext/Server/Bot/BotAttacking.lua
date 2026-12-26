@@ -46,6 +46,21 @@ local function _Lane(p_Along, p_Blast)
 	return math.min(MATE_LANE, MATE_LANE_NEAR + MATE_LANE_GROWS * p_Along)
 end
 
+---Is there something solid in front of the muzzle, near enough that a rocket hurts the one who fires it and those beside
+---him? The target can be in sight past a corner or over a sill the launcher points at: four of five mates a rocket took
+---stood 2 to 3 m from the shooter.
+local function _MuzzleBlocked(p_From, p_X, p_Y, p_Z)
+	for _, l_Height in ipairs({ 1.5, 1.1 }) do
+		local s_Ok, s_Hits = pcall(function()
+			return RaycastManager:CollisionRaycast(Vec3(p_From.x, p_From.y + l_Height, p_From.z),
+				Vec3(p_From.x + p_X * BLAST_RANGE, p_From.y + l_Height + p_Y * BLAST_RANGE, p_From.z + p_Z * BLAST_RANGE), 1, 0,
+				RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
+		end)
+		if s_Ok and s_Hits ~= nil and #s_Hits > 0 then return true end
+	end
+	return false
+end
+
 ---Does a teammate on foot stand in the line of fire from the bot to p_Target, or where the gun points now (a bot that
 ---still turns to its target fires on the way)? With friendly fire on (RealityMod) one down in nine came from a
 ---teammate 1 to 6 m behind. A rocket: is one near the target?
@@ -63,7 +78,7 @@ function Bot:IsMateInFire(p_Target, p_Range)
 	local s_AimX = s_Yaw ~= nil and -math.sin(s_Yaw) or s_X / s_Length
 	local s_AimZ = s_Yaw ~= nil and math.cos(s_Yaw) or s_Z / s_Length
 	local s_Blast = self:IsBlastWeapon(self.m_ActiveWeapon)
-	self._MateFireAt, self._MateFire = s_Now, s_Blast and s_Length < 2.0 * BLAST_RANGE
+	self._MateFireAt, self._MateFire = s_Now, s_Blast and (s_Length < 2.0 * BLAST_RANGE or _MuzzleBlocked(s_From, s_AimX, s_Y / s_Length, s_AimZ))
 	if self._MateFire then return true end
 	for _, l_Player in pairs(PlayerManager:GetPlayersByTeam(self.m_Player.teamId)) do
 		if l_Player ~= self.m_Player and l_Player.soldier ~= nil then
