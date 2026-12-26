@@ -4,6 +4,7 @@ local now = 0
 Logger = function() return { Write = function() end } end
 for _, name in ipairs({ 'Vehicles', 'ServerRaycasts' }) do package.loaded[name] = {} end
 package.loaded['__shared/Utilities'] = { GetTime = function() return now end }
+WeaponTypes = { Assault = 3, Rocket = 8, MissileAir = 18, MissileLand = 19, NadeLauncher = 21 }
 Bot = {}
 Bot.__index = Bot
 setmetatable(_G, { __index = function() return setmetatable({}, { __index = function() return 0 end }) end })
@@ -26,6 +27,18 @@ assert(not check(at(40, 0, 0), { 80, 0, 0 }), 'far ahead')
 assert(not check(at(10, 5, 0), { 50, 0, 0 }), 'on the floor above')
 assert(check(at(10, 5, 0), { 20, 10, 0 }), 'on the slope the shot goes up')
 assert(not check(at(5, 0, 0), { 50, 0, 0 }, 3), 'out of the given range')
+-- still turning: the gun points along +z (yaw 0) while the target is along +x
+bot.m_Input = { authoritativeAimingYaw = 0.0 }
+assert(check(at(0.2, 0, 4), { 50, 0, 0 }), 'in front of the gun of a bot that still turns')
+assert(not check(at(3, 0, 4), { 50, 0, 0 }), 'between the gun and the target line')
+bot.m_Input = nil
+-- a rocket: nobody near the target, and the target not at one's feet
+bot.m_ActiveWeapon = { type = WeaponTypes.Rocket }
+assert(check(at(48, 0, 5), { 50, 0, 0 }), 'a mate next to the target of a rocket')
+assert(not check(at(30, 0, 9), { 50, 0, 0 }), 'nobody near it')
+assert(check(at(-30, 0, 9), { 9, 0, 0 }), 'a rocket at 9 m')
+bot.m_ActiveWeapon = { type = WeaponTypes.Assault }
+assert(not check(at(48, 0, 5), { 50, 0, 0 }), 'a rifle there')
 mates = { me, at(2, 0, 0) }
 assert(not bot:IsMateInFire({ x = 50, y = 0, z = 0 }), 'one answer holds for a moment')
 print('PASS: teammates in the line of fire')

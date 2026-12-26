@@ -23,12 +23,22 @@ local function _Launcher(p_Bot, p_Weapons)
 	return p_Weapons[(p_Bot.m_PrimaryGadgetSlot or WeaponSlot.WeaponSlot_2) + 1]
 end
 
-local MATE_LANE = 0.7         -- metres beside the line of fire a teammate is in it
-local MATE_RANGE = 25.0       -- metres: farther ones are left to luck
+local MATE_LANE = 0.8         -- metres beside the line of fire a teammate is in it
+local MATE_RANGE = 40.0       -- metres: farther ones are left to luck
 local MATE_CHECK = 0.15       -- seconds one answer holds
+local BLAST_RANGE = 8.0       -- metres round the target a rocket hurts; nearer than twice that it is not fired
 
----Does a teammate on foot stand in the line of fire from the bot to p_Target? With friendly fire on (RealityMod) one
----down in nine came from a teammate 1 to 6 m behind.
+---Is it a weapon whose shot explodes?
+---@param p_Weapon Weapon|nil
+function Bot:IsBlastWeapon(p_Weapon)
+	local s_Type = p_Weapon ~= nil and p_Weapon.type or nil
+	return s_Type ~= nil and (s_Type == WeaponTypes.Rocket or s_Type == WeaponTypes.MissileAir or s_Type == WeaponTypes.MissileLand
+		or s_Type == WeaponTypes.NadeLauncher)
+end
+
+---Does a teammate on foot stand in the line of fire from the bot to p_Target, or where the gun points now (a bot that
+---still turns to its target fires on the way)? With friendly fire on (RealityMod) one down in nine came from a
+---teammate 1 to 6 m behind. A rocket: is one near the target?
 ---@param p_Target Vec3
 ---@param p_Range? number metres looked at, at most
 ---@return boolean
@@ -39,14 +49,22 @@ function Bot:IsMateInFire(p_Target, p_Range)
 	local s_X, s_Y, s_Z = p_Target.x - s_From.x, p_Target.y - s_From.y, p_Target.z - s_From.z
 	local s_Length = math.max(0.01, math.sqrt(s_X * s_X + s_Z * s_Z))
 	local s_Range = math.min(s_Length, p_Range or MATE_RANGE)
-	self._MateFireAt, self._MateFire = s_Now, false
+	local s_Yaw = self.m_Input ~= nil and self.m_Input.authoritativeAimingYaw or nil
+	local s_AimX = s_Yaw ~= nil and -math.sin(s_Yaw) or s_X / s_Length
+	local s_AimZ = s_Yaw ~= nil and math.cos(s_Yaw) or s_Z / s_Length
+	local s_Blast = self:IsBlastWeapon(self.m_ActiveWeapon)
+	self._MateFireAt, self._MateFire = s_Now, s_Blast and s_Length < 2.0 * BLAST_RANGE
+	if self._MateFire then return true end
 	for _, l_Player in pairs(PlayerManager:GetPlayersByTeam(self.m_Player.teamId)) do
 		if l_Player ~= self.m_Player and l_Player.soldier ~= nil then
 			local s_Pos = l_Player.soldier.worldTransform.trans
 			local s_Dx, s_Dz = s_Pos.x - s_From.x, s_Pos.z - s_From.z
 			local s_Along = (s_Dx * s_X + s_Dz * s_Z) / s_Length
-			if s_Along > 0.2 and s_Along < s_Range and math.abs(s_Dx * s_Z - s_Dz * s_X) / s_Length < MATE_LANE
-				and math.abs(s_Pos.y - s_From.y - s_Y * s_Along / s_Length) < 1.6 then
+			local s_AimAlong = s_Dx * s_AimX + s_Dz * s_AimZ
+			if (s_Along > 0.2 and s_Along < s_Range and math.abs(s_Dx * s_Z - s_Dz * s_X) / s_Length < MATE_LANE
+					or s_AimAlong > 0.2 and s_AimAlong < s_Range and math.abs(s_Dx * s_AimZ - s_Dz * s_AimX) < MATE_LANE)
+				and math.abs(s_Pos.y - s_From.y - s_Y * s_Along / s_Length) < 1.6
+				or s_Blast and (s_Dx - s_X) ^ 2 + (s_Dz - s_Z) ^ 2 < BLAST_RANGE ^ 2 then
 				self._MateFire = true
 				break
 			end
