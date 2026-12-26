@@ -68,7 +68,7 @@ end
 assert(ways(1, nil, nil, true) == 3 and ways(1, nil, nil, false) == 2, 'guessed gap: only without another way')
 assert(ways(0, 5, nil, true) == 2, 'sure short way')
 local viaRail, rail = ways(0, 0.6, 6, true)
-assert(viaRail == 3 and rail.Ram and rail.Narrow == nil and not rail.Tight, 'through the guardrail only without another way')
+assert(viaRail == 3 and rail.Unsure == 1 and rail.Narrow == nil and not rail.Tight, 'through the guardrail only without another way')
 local _, lane = ways(0, 1.6, nil, true)
 assert(lane.Narrow ~= nil, 'a narrow lane stays one')
 print('PASS: per-class edges: tanks through the guardrail, transports not, parts per class, classes from the blueprint, junction kinks take the bypass, guessed gaps and guardrails last')

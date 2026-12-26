@@ -434,6 +434,7 @@ local function _MateAhead(p_Bot, p_Here, p_Next)
 end
 
 local VEHICLE_ATTACH = 25.0   -- metres: the drivable ground must begin this close to the vehicle
+local VEHICLE_CLOSED = 1000.0 -- route cost of a mesh point (VehicleCommands' CLOSED_COST) from which on no route starts there
 local VEHICLE_HULL = 3.5     -- metres from the vehicle's origin the clear-line check starts (outside its own hull)
 local VEHICLE_ATTACH_GRADE = 0.3 -- the first point may not be further up than this per metre
 local ATTACH_RAYS = 6        -- clear-line checks per route at most
@@ -487,7 +488,17 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 	-- ATTACH_RAYS of them; ahead of the nose preferred, then any direction, then the closest point as before.
 	local s_From = nil
 	local s_Forward = s_Vehicle.transform.forward
+	-- Plugin hook: extra costs per mesh point (e.g. round vehicles left stuck on a road), nil for none.
+	-- Hook receives (vehicleMesh) and returns a point index -> cost table.
+	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh) or m_VehicleCommands:WreckDanger(s_Mesh, s_Vehicle)
 	local s_Candidates = m_NavZones:PointsAround(s_Mesh, s_Here, VEHICLE_ATTACH) or {}
+	-- not from the far side of the barrier it is stuck at: a low one does not stop the ray below
+	local s_Open = {}
+	for _, l_Index in ipairs(s_Candidates) do
+		if s_Danger == nil or (s_Danger[l_Index] or 0) < VEHICLE_CLOSED then s_Open[#s_Open + 1] = l_Index end
+	end
+	local s_Fewer = #s_Open > 0 and #s_Open < #s_Candidates
+	if s_Fewer then s_Candidates = s_Open end
 	local s_Ahead, s_Any = {}, {}
 	for _, l_Index in ipairs(s_Candidates) do
 		local l_Point = s_Mesh.Points[l_Index]
@@ -525,6 +536,7 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 			end
 		end
 	end
+	if s_From == nil and s_Fewer and s_Any[1] ~= nil then s_From = s_Any[1].Index end
 	if s_From == nil then s_From = m_NavZones:Closest(s_Mesh, s_Here, nil, VEHICLE_ATTACH) end
 	if s_From == nil then return nil, string.format('no drivable ground within %d m', VEHICLE_ATTACH) end
 	local s_First = s_Mesh.Points[s_From]
@@ -543,9 +555,6 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
 			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
 	end
-	-- Plugin hook: extra costs per mesh point (e.g. round vehicles left stuck on a road), nil for none.
-	-- Hook receives (vehicleMesh) and returns a point index -> cost table.
-	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh) or m_VehicleCommands:WreckDanger(s_Mesh, s_Vehicle)
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class)
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}

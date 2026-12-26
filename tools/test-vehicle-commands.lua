@@ -105,15 +105,20 @@ local ground = { Points = { { X = 0, Y = 0, Z = 0, Clearance = 9 }, { X = 10, Y 
 local costs = vc:WreckDanger(ground, { instanceId = 99, name = 'T90' })
 assert(costs[1] == nil and costs[2] == 40 and costs[3] == 40 and costs[4] == 40, 'a tank')
 assert(vc:WreckDanger(ground, { instanceId = 98, name = 'Jeep' }) == nil, 'a jeep')
--- stuck at a barrier: armour keeps away from both its ends from then on, not from the road beside it
+-- stuck at a barrier, or often in a guessed gap: vehicles that would go through keep away from both its ends from then on
 local rail = { Points = { [10] = { X = 10, Y = 0, Z = 0, Clearance = 9 }, [40] = { X = 40, Y = 0, Z = 0, Clearance = 9 } },
-	Neighbours = { [10] = { { To = 40, Ram = true } }, [40] = { { To = 10, Ram = true } } } }
-vc.m_StuckAt = { Vec3(10, 0, 0) }
+	Neighbours = { [10] = { { To = 40, Unsure = 1, Mask = 6 } }, [40] = { { To = 10, Unsure = 1, Mask = 6 } } } }
+vc.m_StuckAt, vc.m_StuckTimes = { Vec3(10, 0, 0) }, {}
 costs = vc:WreckDanger(rail, { instanceId = 99, name = 'T90' })
 assert(costs[10] == 1060 and costs[40] == 1000, 'both ends of the barrier: ' .. tostring(costs[10]) .. ' ' .. tostring(costs[40]))
 costs = vc:WreckDanger(rail, { instanceId = 98, name = 'Jeep' })
-assert(costs[10] == 60 and costs[40] == nil, 'a transport does not go there anyway')
-rail.Neighbours[10][1].Ram, rail.Neighbours[40][1].Ram = nil, nil
+assert(costs[10] == 60 and costs[40] == nil, 'a transport does not go through it anyway')
+rail.Neighbours = { [10] = { { To = 40, Unsure = 3 } }, [40] = { { To = 10, Unsure = 3 } } }
+assert(vc:WreckDanger(rail, { instanceId = 98, name = 'Jeep' })[40] == nil, 'a guessed gap: once is no proof')
+vc.m_StuckTimes = { 3 }
+assert(vc:WreckDanger(rail, { instanceId = 98, name = 'Jeep' })[40] == 1000, 'three times is')
+vc.m_StuckTimes = {}
+rail.Neighbours[10][1].Unsure, rail.Neighbours[40][1].Unsure = nil, nil
 assert(vc:WreckDanger(rail, { instanceId = 99, name = 'T90' })[40] == nil, 'no barrier there')
 vc.m_StuckAt = {}
 -- a narrow passage: the second vehicle parks its route behind the claim and drives on once the first is through

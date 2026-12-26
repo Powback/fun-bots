@@ -31,6 +31,8 @@ local TIGHT_TURN_PENALTY = 500.0
 local PORTAL_COST = 150.0
 -- ... and for one through something only some classes break (a guardrail): it takes a run-up, seven armour drives ended there
 local RAM_COST = 300.0
+-- stuck this often in a guessed gap: closed for vehicles in this round. Many get through at the second try
+local GAP_TRIES = 3
 -- the bake measures no more room than this on it: the obstacle itself is in the way
 local RAM_CLEARANCE = 1.0
 local m_NodeCollection = require('NodeCollection')
@@ -448,12 +450,12 @@ local function _ParseMesh(p_Data, p_Vehicle)
 			-- the minimum lateral clearance along the edge (bake rm21+): under NARROW_EDGE one vehicle at a time
 			-- (a plugin's narrow-passage claims); the id is the edge's index in the file
 			local s_Clearance = tonumber(l_Edge[8])
-			local s_Ram = nil
+			local s_Unsure = nil -- so many times stuck here: there is no way through (VehicleCommands:WreckDanger)
 			if p_Vehicle then
-				if tonumber(l_Edge[5]) == 1 then s_Cost = s_Cost + PORTAL_COST end
+				if tonumber(l_Edge[5]) == 1 then s_Cost, s_Unsure = s_Cost + PORTAL_COST, GAP_TRIES end
 				if s_Mask ~= nil and s_OneWay == 0 and s_Clearance ~= nil and s_Clearance < RAM_CLEARANCE then
 					-- no narrow passage: at walking pace the obstacle does not break
-					s_Cost, s_Clearance, s_Ram = s_Cost + RAM_COST, nil, true
+					s_Cost, s_Clearance, s_Unsure = s_Cost + RAM_COST, nil, 1
 				end
 			end
 			-- keyed by the edge's two points, not its index: rm22 appends transport-only one-way copies of edges, and
@@ -462,10 +464,10 @@ local function _ParseMesh(p_Data, p_Vehicle)
 			-- tight (under TIGHT_EDGE): the driver holds the line and slows, without a one-at-a-time claim
 			local s_Tight = (s_Clearance ~= nil and s_Clearance < TIGHT_EDGE) or nil
 			table.insert(s_Mesh.Neighbours[s_A], { To = s_B, Cost = s_Cost, Corners = s_Corners, Jumps = s_Jumps, Penalty = 0.0,
-				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Ram = s_Ram })
+				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Unsure = s_Unsure })
 			table.insert(s_Mesh.Neighbours[s_B],
 				{ To = s_A, Cost = s_Cost, Corners = s_Reversed, Jumps = s_JumpsReversed, Penalty = 0.0,
-					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Ram = s_Ram })
+					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Unsure = s_Unsure })
 		end
 	end
 
