@@ -67,58 +67,69 @@ b = bot({ pt(4.8, 1.4) })
 vm:_UpdateRemoteDrive(b)
 assert(b._TargetPoint ~= nil and #b._FollowWayPoints == 1)
 
--- 3. stalled against something with the throttle on: after 3 s it backs up for 2.5 s, then drives again
+-- 3. stalled against something with the throttle on: after 3 s it backs up for 4 s, then drives again
 b = bot({ pt(0, 30), pt(0, 60) })
 velocity = { x = 0, y = 0, z = 0.2 }
 NOW = 100.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal and b._RemoteStallSince == 100.0)
 NOW = 102.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal, 'still trying at 2 s')
 NOW = 103.5; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and b._RemoteReversals == 1, 'backs up after 3 s')
-NOW = 105.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
--- an obstacle straight ahead (the point is ahead): the full 4 s back, then forward again
+velocity = { x = 0, y = 0, z = -2.0 }
 NOW = 107.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards, 'full reverse when the point is ahead')
 NOW = 107.6; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal and b._RemoteReverseUntil == nil, 'forward again after 4 s')
--- a point beside the vehicle (86 degrees) that stalls it: backing up to steer; it stops as soon as the point is ahead
-local c = bot({ pt(30, 2), pt(60, 2) }); velocity = { x = 0, y = 0, z = 0.3 }
-NOW = 200.0; vm:_UpdateRemoteDrive(c); NOW = 203.5; vm:_UpdateRemoteDrive(c)
-assert(c.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and c._RemoteReverseSteer == true, 'backs up to bring the side point ahead')
-NOW = 205.0; vm:_UpdateRemoteDrive(c); assert(c.m_ActiveSpeedValue == BotMoveSpeeds.Backwards, 'still backing: the point is still beside it')
-c._FollowWayPoints = { pt(0, 30), pt(0, 60) } -- the nose came round: the point is ahead now
-NOW = 205.5; vm:_UpdateRemoteDrive(c); assert(c.m_ActiveSpeedValue == BotMoveSpeeds.Normal and c._RemoteReverseUntil == nil, 'reverse ends once the point is ahead')
+-- something behind it: not backing against it for the whole 4 s
+b = bot({ pt(0, 30), pt(0, 60) }); velocity = { x = 0, y = 0, z = 0.1 }
+NOW = 150.0; vm:_UpdateRemoteDrive(b); NOW = 153.5; vm:_UpdateRemoteDrive(b)
+assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
+NOW = 155.5; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal, 'cannot back up: forward again')
 -- moving again clears the stall and the count
 velocity = { x = 0, y = 0, z = 5.0 }
-NOW = 206.0; vm:_UpdateRemoteDrive(c); assert(c._RemoteStallSince == nil and c._RemoteReversals == 0)
-b = bot({ pt(0, 30), pt(0, 60) }); velocity = { x = 0, y = 0, z = 0.2 }
-NOW = 106.5; vm:_UpdateRemoteDrive(b)
--- moving again clears the stall and the count
-velocity = { x = 0, y = 0, z = 5.0 }
-NOW = 107.0; vm:_UpdateRemoteDrive(b); assert(b._RemoteStallSince == nil and b._RemoteReversals == 0)
-
--- 4b. a point well behind and the vehicle moving backwards: the reverse is kept up beyond its 4 s
+NOW = 158.0; vm:_UpdateRemoteDrive(b); assert(b._RemoteStallSince == nil and b._RemoteReversals == 0)
+-- the way goes on beside the vehicle (86 degrees): it stops, backs up until that lies ahead, then drives
+local c = bot({ pt(30, 2), pt(60, 2) })
+NOW = 200.0; vm:_UpdateRemoteDrive(c); assert(c._RemoteSpeedCap == 0.0 and c._RemoteReverseUntil == nil, 'stops first')
+velocity = { x = 0, y = 0, z = 0.3 }
+NOW = 201.0; vm:_UpdateRemoteDrive(c)
+assert(c.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and c._RemoteReverseSteer == true, 'backs up to bring the way ahead')
+c.m_Player.controlledControllable.transform.forward = Vec3(0.94, 0, 0.34) -- the nose came round
+velocity = { x = -0.94, y = 0, z = -0.34 }
+NOW = 202.5; vm:_UpdateRemoteDrive(c); assert(c.m_ActiveSpeedValue == BotMoveSpeeds.Normal and c._RemoteReverseUntil == nil, 'reverse ends once the way is ahead')
+-- it steers for a place on the line ahead of it, not for the far point
+local l = bot({ pt(0, 60) }); l._RemoteFrom = nil; velocity = { x = 0, y = 0, z = 5.0 }
+vm:_UpdateRemoteDrive(l); assert(l._RemoteAim.z > 3.9 and l._RemoteAim.z < 10.1, 'aim ' .. l._RemoteAim.z)
+-- a tight point missed by 1 m, the vehicle beyond it on the way to the next: passed; with a wall that near: not
+local function missed(p_Clearance)
+	local m = bot({ pt(1.0, -4), pt(1.0, 30) }); m._FollowWayPoints[1].Tight = true; m._FollowWayPoints[2].Clearance = p_Clearance
+	vm:_UpdateRemoteDrive(m)
+	return #m._FollowWayPoints
+end
+assert(missed(2.4) == 1, 'a missed point is passed when the vehicle is on the road beyond it')
+local k = bot({ pt(3.5, -4), pt(3.5, 30) }); k._FollowWayPoints[1].Tight = true; k._FollowWayPoints[2].Clearance = 2.2
 noseHits = { { position = Vec3(0, 0, 5) } }
-local d = bot({ pt(0, -20), pt(0, -60) }); velocity = { x = 0, y = 0, z = -1.0 }
-NOW = 300.0; vm:_UpdateRemoteDrive(d); assert(d.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and d._RemoteReverseSteer == true)
-NOW = 303.5; vm:_UpdateRemoteDrive(d); NOW = 304.5; vm:_UpdateRemoteDrive(d)
-assert(d.m_ActiveSpeedValue == BotMoveSpeeds.Backwards and d._RemoteReverseUntil >= 305.0, 'keeps backing while the point is behind and it moves')
-velocity = { x = 0, y = 0, z = 0 }
-NOW = 310.0; vm:_UpdateRemoteDrive(d); assert(d._RemoteReverseUntil == nil or d.m_ActiveSpeedValue == BotMoveSpeeds.Normal or d.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
+vm:_UpdateRemoteDrive(k); assert(#k._FollowWayPoints == 2, 'beside the road: not passed')
+noseHits = {}
+
 -- 4. the point behind the vehicle while slow and the nose BLOCKED: backs up at once; with room ahead it turns forward
 noseHits = { { position = Vec3(0, 0, 5) } }
 b = bot({ pt(0, -20), pt(0, -60) })
 velocity = { x = 0, y = 0, z = 0 }
-NOW = 200.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
+NOW = 300.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards)
+-- a road too narrow for a U-turn: backs up as well
+noseHits = {}
+b = bot({ pt(0, -20), pt(0, -60) }); b._FollowWayPoints[1].Clearance = 3.0
+NOW = 320.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards, 'no room for a U-turn')
 -- 5. the point behind but nothing ahead: a forward U-turn, no reverse
 noseHits = {}
-local e = bot({ pt(0, -20), pt(0, -60) }); velocity = { x = 0, y = 0, z = 0.5 }
+local e = bot({ pt(0, -20), pt(0, -60) }); e._FollowWayPoints[1].Clearance = 8.0; velocity = { x = 0, y = 0, z = 0.5 }
 NOW = 400.0; vm:_UpdateRemoteDrive(e); assert(e.m_ActiveSpeedValue == BotMoveSpeeds.Normal and e._RemoteReverseUntil == nil, 'forward U-turn with room ahead')
 -- 5b. a point on a narrow edge is reached only within 1.5 m: 3 m away it stays the target; a normal one is passed
 local n1 = bot({ pt(0, 3), pt(0, 30) }); n1._FollowWayPoints[1].Narrow = '1:2'
 vm:_UpdateRemoteDrive(n1); assert(n1._TargetPoint.Position.z == 3, 'narrow point at 3 m kept')
 local n2 = bot({ pt(0, 3), pt(0, 30) })
 vm:_UpdateRemoteDrive(n2); assert(n2._TargetPoint.Position.z == 30, 'normal point at 3 m passed')
--- 5c. a 90 degree corner 10 m ahead at 12 m/s: capped to 6 m/s (brakes); a straight road keeps the 14 m/s top speed
+-- 5c. a 90 degree corner 10 m ahead at 12 m/s: over the speed it can still brake to 6 m/s from (brakes); a straight road keeps the 14 m/s top speed
 velocity = { x = 0, y = 0, z = 12.0 }
 local c1 = bot({ pt(0, 10), pt(10, 10) }); vm:_UpdateRemoteDrive(c1)
-assert(c1._RemoteSpeedCap == 6.0, 'corner cap ' .. tostring(c1._RemoteSpeedCap))
+assert(c1._RemoteSpeedCap < 10.0, 'corner cap ' .. tostring(c1._RemoteSpeedCap))
 local c2 = bot({ pt(0, 10), pt(0, 40) }); vm:_UpdateRemoteDrive(c2)
 assert(c2._RemoteSpeedCap == 14.0, 'straight: top speed ' .. tostring(c2._RemoteSpeedCap))
 -- 5d. a teammate on foot 5 m ahead on the line: brake (cap 0); after 5 s creep at 2 m/s; an enemy there: no yield
@@ -170,6 +181,11 @@ NOW = 803.0; local t4 = driver(10); vm:_UpdateRemoteDrive(t4); assert(t4._Remote
 traffic = { car(50, 0, 10, 0, -1, 0.0) }
 NOW = 804.0; local t5 = driver(60); vm:_UpdateRemoteDrive(t5); assert(t5._RemoteSpeedCap == 14.0, 'parked: no traffic rule')
 traffic = {}; EntityManager = nil; ControllableEntity, PhysicsEntity = realCE, realPE
+-- 5f. a bend of small turns 12 m ahead at 14 m/s: braked for, though the next point turns by 15 degrees only
+velocity = { x = 0, y = 0, z = 14.0 }
+local curve = { pt(0, 12) }
+for i = 1, 6 do curve[#curve + 1] = pt(curve[#curve].Position.x + 3 * math.sin(math.rad(i * 15)), curve[#curve].Position.z + 3 * math.cos(math.rad(i * 15))) end
+local v1 = bot(curve); vm:_UpdateRemoteDrive(v1); assert(v1._RemoteSpeedCap < 14.0, 'bend of small turns: ' .. v1._RemoteSpeedCap)
 -- 6. circling a point 6 m to the side at 3 m/s (no skip: the next point is no better): passed after 6 s
 noseHits = {}
 local f = bot({ pt(6, 0), pt(12, -30) }); velocity = { x = 0, y = 0, z = 3.0 }

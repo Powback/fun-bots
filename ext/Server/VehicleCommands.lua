@@ -21,10 +21,10 @@ local m_Vehicles = require('Vehicles')
 
 local ENTER_RANGE = 9.0       -- metres from the vehicle's origin
 local ARRIVED = 8.0           -- metres from the end of the drivable route
-local DRIVE_STUCK = 35.0      -- seconds without progress along the route (a hard first turn crawls)
-local DRIVE_START = 60.0      -- ... of a vehicle that has not rolled yet on its first route
+local DRIVE_STUCK = 25.0      -- seconds without progress along the route
+local DRIVE_START = 40.0      -- ... of a vehicle that has not rolled yet on its first route
 local DRIVE_MOVED = 5.0       -- metres: it rolled
-local DRIVE_REROUTES = 2
+local DRIVE_REROUTES = 2        -- then the squad gets out and walks: a minute of standing at most
 local NARROW_CLAIM = 30.0     -- metres before a narrow edge its driver claims it
 local NARROW_WAIT = 60.0      -- seconds behind a claimed one before routing again
 local NARROW_STALE = 5.0      -- seconds without a refresh after which a claim is void
