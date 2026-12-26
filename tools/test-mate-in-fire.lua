@@ -9,7 +9,7 @@ Bot = {}
 Bot.__index = Bot
 setmetatable(_G, { __index = function() return setmetatable({}, { __index = function() return 0 end }) end })
 dofile(HERE .. '/ext/Server/Bot/BotAttacking.lua')
-local function at(x, y, z) return { soldier = { worldTransform = { trans = { x = x, y = y, z = z } } } } end
+local function at(x, y, z, vx, vz) return { soldier = { velocity = { x = vx or 0, y = 0, z = vz or 0 }, worldTransform = { trans = { x = x, y = y, z = z } } } } end
 local mates = {}
 local enemies = {}
 PlayerManager = { GetPlayersByTeam = function() return mates end, GetPlayers = function() return enemies end }
@@ -25,8 +25,13 @@ assert(not check(at(2, 0, 1.5), { 50, 0, 0 }), 'beside the line')
 assert(not check(at(1, 0, 0.6), { 3, 0, 0 }), 'shoulder to shoulder in a room')
 assert(check(at(10, 0, 0.7), { 50, 0, 0 }), 'the line is wider farther out')
 assert(not check(at(-2, 0, 0), { 50, 0, 0 }), 'behind')
-assert(not check(at(12, 0, 0), { 10, 0, 0 }), 'behind the enemy')
-assert(not check(at(40, 0, 0), { 80, 0, 0 }), 'far ahead')
+assert(not check(at(12, 0, 0), { 9, 0, 0 }), 'behind an enemy at arm\'s length')
+assert(check(at(16, 0, 0.3), { 14, 0, 0 }), 'two metres behind the enemy: a miss hits him')
+assert(not check(at(30, 0, 0), { 14, 0, 0 }), 'far behind the enemy')
+assert(check(at(58, 0, 0.9), { 65, 0, 0 }) and check(at(90, 0, 0.2), { 91, 0, 0 }), 'far ahead')
+assert(not check(at(58, 0, 1.2), { 65, 0, 0 }), 'far ahead, beside the lane')
+assert(check(at(4, 0, 1.2, 0, -5), { 50, 0, 0 }), 'about to run into the line')
+assert(not check(at(4, 0, 1.2, 0, 5), { 50, 0, 0 }) and not check(at(4, 0, 1.2, 5, 0), { 50, 0, 0 }), 'runs away from it, or along it')
 assert(not check(at(10, 5, 0), { 50, 0, 0 }), 'on the floor above')
 assert(check(at(10, 5, 0), { 20, 10, 0 }), 'on the slope the shot goes up')
 assert(not check(at(5, 0, 0), { 50, 0, 0 }, 3), 'out of the given range')
@@ -39,6 +44,8 @@ bot.m_Input = nil
 bot.m_ActiveWeapon = { type = WeaponTypes.Rocket }
 assert(check(at(48, 0, 5), { 50, 0, 0 }), 'a mate next to the target of a rocket')
 assert(not check(at(30, 0, 9), { 50, 0, 0 }), 'nobody near it')
+assert(check(at(50, 0, 6), { 39, 0, 0 }), 'where a rocket that misses goes off')
+assert(not check(at(75, 0, 6), { 39, 0, 0 }), 'far behind its target')
 assert(check(at(2, 0, 0.9), { 50, 0, 0 }), 'at the shoulder of the man in front')
 assert(check(at(-30, 0, 9), { 9, 0, 0 }), 'a rocket at 9 m')
 -- an enemy right in front of a rocket meant for something behind him
