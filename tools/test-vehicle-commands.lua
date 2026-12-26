@@ -9,6 +9,7 @@ function Vec3(x, y, z) return { x = x, y = y, z = z, Clone = function(a) return 
 local entities = {}
 EntityManager = { GetIterator = function() local i = 0; return { Next = function() i = i + 1; return entities[i] end } end }
 ControllableEntity = function(e) return e end
+PhysicsEntity = function(e) return { velocity = e.velocity or Vec3(0, 0, 0) } end
 package.loaded.NavZones = { PointsAround = function(_, _, p) return { math.floor(p.x) } end }
 package.loaded.Vehicles = { GetVehicleNameOfEntity = function(_, e) return e.name end }
 local vc = dofile(HERE .. '/ext/Server/VehicleCommands.lua')
@@ -82,6 +83,19 @@ local danger = vc:WreckDanger({})
 assert(danger and (danger[10] or danger[11]) == 500)
 truck.transform.trans = Vec3(40, 0, 0)
 assert(vc:WreckDanger({}) == nil, 'moved: no wreck any more')
+-- a vehicle that stands where the road is narrow costs the others a way round, not the vehicle itself and not on open
+-- ground, and not one that drives or a beacon
+local points = { [40] = { Clearance = 3.0, Y = 0 } }
+truck.entryCount = 4
+assert(vc:WreckDanger({ Points = points }) ~= nil and vc:WreckDanger({ Points = points })[40] == 60, 'parked in a narrow place')
+assert(vc:WreckDanger({ Points = points }, truck) == nil, 'not for itself')
+points[40].Clearance = 12.0
+assert(vc:WreckDanger({ Points = points }) == nil, 'room to pass')
+points[40].Clearance, truck.velocity = 3.0, Vec3(5, 0, 0)
+assert(vc:WreckDanger({ Points = points }) == nil, 'it drives')
+truck.velocity, truck.entryCount = nil, 1
+assert(#vc:Standing() == 0, 'a beacon is no vehicle')
+truck.entryCount = nil
 -- a narrow passage: the second vehicle parks its route behind the claim and drives on once the first is through
 local jeep, d = vehicle(8, 0, 'RM_Truck'), bot(5, 1)
 start('e7', d, { kind = 'enter', vehicle = 8 })

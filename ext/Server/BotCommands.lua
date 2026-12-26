@@ -432,9 +432,35 @@ local VEHICLE_PROGRESS = 70.0 -- metres closer to the objective a ride must get,
 ---closest to p_End inside the part the vehicle can reach: points, the point actually reached, and a note.
 ---nil + reason without one. The way-points start with the mesh entry point (the route's corners do not include
 ---it) and keep every baked corner.
-function BotCommands:RouteVehicle(p_Bot, p_End)
+---p_Park: the vehicle is left there, so it ends where others can pass.
+function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 	local s_Mesh = m_NavZones:GetVehicleMesh()
 	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no vehicle mesh on this level' end
+local PARK_RANGE = 30.0        -- metres round the end of the drivable ground a vehicle that stays there looks for a place
+local PARK_ROOM = 6.0          -- metres to the next wall: others get past
+local PARK_WEIGHT = 5.0        -- metres of walking one metre of missing room is worth
+local PARK_TAKEN = 9.0         -- metres: another vehicle this near stands there already
+
+---Where a vehicle that is left behind stands: near the closest point, but not in a passage others need and not where
+---one stands already.
+local function _ParkingPlace(p_Mesh, p_Closest, p_End, p_Parts, p_Standing)
+	local s_Closest = p_Mesh.Points[p_Closest]
+	local s_Best, s_BestScore = p_Closest, math.huge
+	for _, l_Index in ipairs(m_NavZones:PointsAround(p_Mesh, Vec3(s_Closest.X, s_Closest.Y, s_Closest.Z), PARK_RANGE) or {}) do
+		local s_Point = p_Mesh.Points[l_Index]
+		if p_Parts[l_Index] == p_Parts[p_Closest] and math.abs(s_Point.Y - s_Closest.Y) < 5.0 then
+			local s_Score = math.sqrt((s_Point.X - p_End.x) ^ 2 + (s_Point.Z - p_End.z) ^ 2)
+				+ PARK_WEIGHT * math.max(0.0, PARK_ROOM - (s_Point.Clearance or PARK_ROOM))
+			for _, l_Pos in ipairs(p_Standing or {}) do
+				if (s_Point.X - l_Pos.x) ^ 2 + (s_Point.Z - l_Pos.z) ^ 2 < PARK_TAKEN ^ 2 then s_Score = s_Score + PARK_RANGE break end
+			end
+			if s_Score < s_BestScore then s_Best, s_BestScore = l_Index, s_Score end
+		end
+	end
+	return s_Best
+end
+
+
 	local s_Player = p_Bot.m_Player
 	local s_Vehicle = s_Player and s_Player.controlledControllable
 	if s_Vehicle == nil or s_Vehicle == s_Player.soldier or s_Player.controlledEntryId ~= 0 then
@@ -505,9 +531,10 @@ function BotCommands:RouteVehicle(p_Bot, p_End)
 		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
 			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
 	end
+	if p_Park then s_To = _ParkingPlace(s_Mesh, s_To, p_End, s_Parts, m_VehicleCommands:Standing(s_Vehicle)) end
 	-- Plugin hook: extra costs per mesh point (e.g. round vehicles left stuck on a road), nil for none.
 	-- Hook receives (vehicleMesh) and returns a point index -> cost table.
-	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh) or m_VehicleCommands:WreckDanger(s_Mesh)
+	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh) or m_VehicleCommands:WreckDanger(s_Mesh, s_Vehicle)
 	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class)
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
@@ -910,7 +937,7 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 end
 
 m_VehicleCommands:Init({ Command = _Command, Carries = _Carries, Status = _Status,
-	Route = function(p_Bot, p_End) return BotCommands:RouteVehicle(p_Bot, p_End) end })
+	Route = function(p_Bot, p_End, p_Park) return BotCommands:RouteVehicle(p_Bot, p_End, p_Park) end })
 
 if g_BotCommands == nil then
 	---@type BotCommands

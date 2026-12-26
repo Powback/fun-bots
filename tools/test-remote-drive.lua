@@ -76,6 +76,14 @@ NOW = 103.5; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpe
 velocity = { x = 0, y = 0, z = -2.0 }
 NOW = 107.0; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards, 'full reverse when the point is ahead')
 NOW = 107.6; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal and b._RemoteReverseUntil == nil, 'forward again after 4 s')
+-- armour changes gear first: it backs up longer before it gives up
+local vehicles = package.loaded.Vehicles
+rawset(vehicles, 'IsVehicleType', function(_, data) return data == 'tank' end)
+b = bot({ pt(0, 30), pt(0, 60) }); b.m_ActiveVehicle = 'tank'; velocity = { x = 0, y = 0, z = 0.1 }
+NOW = 140.0; vm:_UpdateRemoteDrive(b); NOW = 143.5; vm:_UpdateRemoteDrive(b); NOW = 145.5; vm:_UpdateRemoteDrive(b)
+assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Backwards, 'a tank at 2 s: still backing up')
+NOW = 147.5; vm:_UpdateRemoteDrive(b); assert(b.m_ActiveSpeedValue == BotMoveSpeeds.Normal)
+rawset(vehicles, 'IsVehicleType', nil)
 -- something behind it: not backing against it for the whole 4 s
 b = bot({ pt(0, 30), pt(0, 60) }); velocity = { x = 0, y = 0, z = 0.1 }
 NOW = 150.0; vm:_UpdateRemoteDrive(b); NOW = 153.5; vm:_UpdateRemoteDrive(b)
@@ -180,6 +188,16 @@ NOW = 803.0; local t4 = driver(10); vm:_UpdateRemoteDrive(t4); assert(t4._Remote
 -- a parked vehicle in the lane is not traffic (routing and wrecks handle it)
 traffic = { car(50, 0, 10, 0, -1, 0.0) }
 NOW = 804.0; local t5 = driver(60); vm:_UpdateRemoteDrive(t5); assert(t5._RemoteSpeedCap == 14.0, 'parked: no traffic rule')
+-- ...but driven round, when it is a vehicle and the road has the room: the aim moves beside it
+assert(math.abs(t5._RemoteAim.x) < 0.01, 'one seat (a beacon): straight on')
+traffic[1].entryCount = 4
+NOW = 805.0; local p1 = driver(60); p1._FollowWayPoints[1].Clearance = 6.0; vm:_UpdateRemoteDrive(p1)
+assert(math.abs(p1._RemoteAim.x) > 3.0 and math.abs(p1._RemoteAim.x) < 4.8, 'round it: ' .. p1._RemoteAim.x)
+traffic = { car(50, 1.0, 10, 0, -1, 0.0) }; traffic[1].entryCount = 4
+NOW = 806.0; local p2 = driver(60); p2._FollowWayPoints[1].Clearance = 6.0; vm:_UpdateRemoteDrive(p2)
+assert(p2._RemoteAim.x < -2.0, 'past it on the wider side: ' .. p2._RemoteAim.x)
+NOW = 807.0; local p3 = driver(60); p3._FollowWayPoints[1].Clearance = 2.2; vm:_UpdateRemoteDrive(p3)
+assert(math.abs(p3._RemoteAim.x) < 0.01, 'no room: straight on')
 traffic = {}; EntityManager = nil; ControllableEntity, PhysicsEntity = realCE, realPE
 -- 5f. a bend of small turns 12 m ahead at 14 m/s: braked for, though the next point turns by 15 degrees only
 velocity = { x = 0, y = 0, z = 14.0 }

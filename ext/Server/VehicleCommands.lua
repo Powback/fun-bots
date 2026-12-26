@@ -10,7 +10,7 @@ VehicleCommands = class('VehicleCommands')
 --           stands there; with near, already that many metres from the point (armour that fires from a distance). A driver without progress for DRIVE_STUCK routes again from where it is, DRIVE_REROUTES times.
 --           'executing' with the route's length, then 'done' (arrived) or 'failed' (no route, stuck, lost the wheel).
 -- On the way: one vehicle at a time through a narrow passage (two transports once met on a one-lane bridge), and
--- around vehicles left stuck on a road (every later one ran into them).
+-- around vehicles left stuck on a road (every later one ran into them). A drive without near parks where others can pass.
 
 ---@type Logger
 local m_Logger = Logger('VehicleCommands', true)
@@ -31,6 +31,10 @@ local NARROW_STALE = 5.0      -- seconds without a refresh after which a claim i
 local WRECK_COST = 500.0      -- added per mesh point within WRECK_RADIUS of a vehicle left stuck
 local WRECK_RADIUS = 8.0
 local WRECK_MOVED = 10.0      -- metres: somebody moved it, a vehicle again
+local PARKED_COST = 60.0      -- added per mesh point within PARKED_RADIUS of a vehicle that stands
+local PARKED_RADIUS = 6.0
+local PARKED_ROOM = 8.0       -- metres to the next wall: there is room to pass it (VehicleMovement steers round it)
+local PARKED_SPEED = 1.0      -- m/s: slower stands
 
 local NO_TRANSPORT = { 'heli', 'jet', 'plane', 'chopper', 'f35', 'a10', 'su25', 'ka60', 'mi28', 'ah1', 'uh1', 'boat', 'rhib',
 	'static', 'tow', 'kornet', 'mortar', 'aa' }
@@ -94,10 +98,40 @@ local function _Known(p_Vehicle)
 	return true
 end
 
----Extra route costs around vehicles left stuck (BotCommands:RouteVehicle), nil for none.
+---The places of the vehicles that stand, without p_Own. A weapon on a tripod or a beacon is a vehicle entity with one seat.
+---@return Vec3[]
+function VehicleCommands:Standing(p_Own)
+	local s_List = {}
+	local s_Iterator = EntityManager:GetIterator('ServerVehicleEntity')
+	local s_Entity = s_Iterator:Next()
+	while s_Entity ~= nil do
+		pcall(function() -- an entity on its way out has no transform any more
+			local s_Vehicle = ControllableEntity(s_Entity)
+			if (p_Own ~= nil and s_Vehicle.instanceId == p_Own.instanceId) or s_Vehicle.entryCount < 2 then return end
+			local s_Velocity = PhysicsEntity(s_Entity).velocity
+			if s_Velocity.x ^ 2 + s_Velocity.z ^ 2 < PARKED_SPEED ^ 2 then s_List[#s_List + 1] = s_Vehicle.transform.trans:Clone() end
+		end)
+		s_Entity = s_Iterator:Next()
+	end
+	return s_List
+end
+
+---Extra route costs around vehicles left stuck, and around vehicles that stand where there is no room to pass them (two
+---transports left at the end of their rides closed a chicane, and a tank pushed against them for the rest of a round);
+---nil for none (BotCommands:RouteVehicle).
+---@param p_Own? ControllableEntity the vehicle that gets the route
 ---@return table<integer, number>|nil
-function VehicleCommands:WreckDanger(p_Mesh)
+function VehicleCommands:WreckDanger(p_Mesh, p_Own)
 	local s_Danger = nil
+	for _, l_Pos in ipairs(self:Standing(p_Own)) do
+		for _, l_Index in ipairs(m_NavZones:PointsAround(p_Mesh, l_Pos, PARKED_RADIUS) or {}) do
+			local s_Point = p_Mesh.Points ~= nil and p_Mesh.Points[l_Index] or nil
+			if s_Point ~= nil and (s_Point.Clearance or 0.0) < PARKED_ROOM and math.abs(s_Point.Y - l_Pos.y) < 4.0 then
+				s_Danger = s_Danger or {}
+				s_Danger[l_Index] = (s_Danger[l_Index] or 0) + PARKED_COST
+			end
+		end
+	end
 	for l_Id, l_Wreck in pairs(self.m_Wrecks) do
 		local s_Ok, s_Pos = pcall(function() return l_Wreck.Entity.transform.trans end)
 		if not s_Ok or s_Pos == nil or s_Pos:Distance(l_Wreck.Pos) > WRECK_MOVED then
@@ -130,7 +164,7 @@ end
 
 ---A route from where the vehicle stands, given to the driver. nil + reason without one.
 function VehicleCommands:_Route(p_Drive, p_Now)
-	local s_Points, s_Reach, s_Note = self.m_Do.Route(p_Drive.Bot, p_Drive.Target)
+	local s_Points, s_Reach, s_Note = self.m_Do.Route(p_Drive.Bot, p_Drive.Target, p_Drive.Near == nil)
 	if s_Points == nil then return nil, s_Reach end
 	self.m_Do.Command(p_Drive.Bot, p_Drive.Id, s_Points)
 	-- the mod already waited for its passengers
