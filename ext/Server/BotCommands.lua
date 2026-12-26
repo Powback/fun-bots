@@ -40,6 +40,8 @@ BotCommands = class('BotCommands')
 local m_Logger = Logger('BotCommands', true)
 ---@type BotManager
 local m_BotManager = require('BotManager')
+---@type JamFlow
+local m_JamFlow = require('JamFlow')
 local m_Vehicles = require('Vehicles')
 ---@type NavZones
 local m_NavZones = require('NavZones')
@@ -182,6 +184,7 @@ local JAM_SOLDIERS = 3
 local JAM_COST = 5.0
 local JAM_SPEED = 0.7      -- m/s: slower than this he stands
 local JAM_INTERVAL = 2.0   -- seconds one count is used
+local FLOW_CHECK = 1.0     -- seconds between two looks for bots that stand in a one-way passage
 local JAM_WAITS = 2        -- times STUCK_TIME a bot waits in a jam before it looks (once) for a way round
 local m_Jams = { Mesh = nil, Time = -math.huge, Costs = {} }
 
@@ -292,7 +295,8 @@ local function _Route(p_Bot, p_End, p_Flat)
 		end
 	end
 
-	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, _WayCosts(p_Bot, s_Mesh))
+	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, _WayCosts(p_Bot, s_Mesh), nil,
+		m_JamFlow:Costs(s_Mesh, m_Utilities:GetTime()))
 	if s_Route == nil then return nil, 'no route over the nav-mesh' end
 
 	-- Every way-point remembers the mesh connection it belongs to (From-To): a bot stuck on it reports that
@@ -759,6 +763,7 @@ function BotCommands:OnLevelDestroy()
 	self.m_Commands = {}
 	self.m_CoverTaken = {}
 	self.m_Fire = {}
+	m_JamFlow:OnLevelDestroy()
 	m_VehicleCommands:OnLevelDestroy()
 end
 
@@ -827,6 +832,32 @@ function BotCommands:_AtCensus()
 	end
 end
 
+---Bots that hold their place in a one-way passage step out of it: a leader who waited at its end for his stragglers kept
+---the squads behind him in it.
+function BotCommands:_ClearJams(p_Now)
+	local s_Mesh = m_NavZones:GetMesh()
+	if s_Mesh == nil or p_Now - (self.m_FlowAt or -math.huge) < FLOW_CHECK then return end
+	self.m_FlowAt = p_Now
+	if m_JamFlow:Costs(s_Mesh, p_Now) == nil then return end
+	for _, l_Bot in ipairs(m_BotManager:GetBots()) do
+		local s_Soldier = l_Bot.m_Player ~= nil and l_Bot.m_Player.soldier or nil
+		if s_Soldier ~= nil and l_Bot._RemoteWalk ~= nil and l_Bot._CommandFollow == nil and #l_Bot._FollowWayPoints == 0
+			and l_Bot.m_Player.attachedControllable == nil then
+			local s_Point = m_NavZones:Closest(s_Mesh, s_Soldier.worldTransform.trans)
+			local s_Out = s_Point ~= nil and m_JamFlow:WayOut(s_Mesh, s_Point, p_Now) or nil
+			if s_Out ~= nil then
+				table.insert(s_Out, 1, s_Point)
+				local s_Points = {}
+				for _, l_Position in ipairs(m_NavZones:Positions(s_Mesh, s_Out)) do
+					s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = l_Position.Position }
+				end
+				l_Bot._TargetPoint, l_Bot._NextTargetPoint = nil, nil
+				l_Bot._FollowWayPoints = s_Points
+			end
+		end
+	end
+end
+
 function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 	-- the live engine's verdict on the vehicle mesh, a few hundred rays per pass until it is done
 	if not self.m_VehicleCheckFailed then
@@ -854,6 +885,9 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 			if l_Fire.Bot._ShootPlayer ~= nil and l_Fire.Bot._ShootPlayer == l_Fire.Target then l_Fire.Bot:AbortAttack() end
 		end
 	end
+
+	local s_Ok, s_Error = pcall(function() self:_ClearJams(s_Now) end)
+	if not s_Ok then m_Logger:Write('one-way passages failed: ' .. tostring(s_Error)) end
 
 	for l_Id, l_State in pairs(self.m_Commands) do
 		local s_Walking, s_Arrived, s_Lost, s_Stuck = 0, 0, 0, 0
@@ -887,6 +921,16 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 					l_Entry.Arrived = true
 					s_Bot._FollowWayPoints = {} -- hold the spot
 					s_Arrived = s_Arrived + 1
+				elseif s_Next ~= nil and s_Next.EdgeFrom ~= nil and s_Now - (l_Entry.TurnedAt or -math.huge) > STUCK_TIME
+					and m_JamFlow:IsAgainst(m_NavZones:GetMesh(), s_Next, s_Now) then
+					-- against the one-way: turn round, or take the other way
+					l_Entry.TurnedAt, l_Entry.AnchorTime = s_Now, s_Now
+					local s_Points = _Route(s_Bot, l_Entry.Target or l_Entry.End, l_Entry.Flat)
+					if s_Points ~= nil then
+						_Command(s_Bot, l_Id, s_Points, l_Entry.Options)
+						l_Entry.Waypoint, l_Entry.BestDistance = nil, nil
+					end
+					s_Walking = s_Walking + 1
 				elseif s_Next and (s_Next ~= l_Entry.Waypoint or s_Distance <= l_Entry.BestDistance - 1.0) then
 					-- Circling and strafing can move a metre without advancing along the route.
 					l_Entry.Waypoint, l_Entry.BestDistance, l_Entry.AnchorTime = s_Next, s_Distance, s_Now
@@ -895,6 +939,10 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 					and _MateAhead(s_Bot, s_Here, s_Next.Position) then
 					-- the way is free but for others of the team: no penalty on the connection, no way round
 					l_Entry.Crowd = (l_Entry.Crowd or 0) + 1
+					local s_Flow = m_JamFlow:Report(m_NavZones:GetMesh(), s_Next, m_BotManager:GetBots(), s_Now)
+					if s_Flow ~= nil then
+						m_Logger:Write(string.format('jam at (%.0f, %.0f, %.0f): one-way now, %s', s_Here.x, s_Here.y, s_Here.z, s_Flow))
+					end
 					l_Entry.AnchorTime = s_Now
 					s_Walking = s_Walking + 1
 					if l_Entry.Crowd == JAM_WAITS then

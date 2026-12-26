@@ -1950,7 +1950,8 @@ end
 ---@return integer[]|nil points from p_From to p_To
 ---@return number cost of the way (with the spread)
 ---@param p_ClassBit integer|nil the vehicle class bit (vehicle mesh): masked edges without it are closed
-function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit)
+---@param p_EdgeCosts? table<integer, table<integer, number>> metres added per direction of a connection (JamFlow)
+function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit, p_EdgeCosts)
 	if p_From == p_To then
 		return { p_From }, 0.0
 	end
@@ -2001,6 +2002,9 @@ function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit)
 					end
 					if p_Danger ~= nil then
 						s_Cost = s_Cost + (p_Danger[s_To] or 0.0)
+					end
+					if p_EdgeCosts ~= nil and p_EdgeCosts[s_Current] ~= nil then
+						s_Cost = s_Cost + (p_EdgeCosts[s_Current][s_To] or 0.0)
 					end
 					if s_Cost < (s_Costs[s_To] or math.huge) then
 						s_Costs[s_To] = s_Cost
