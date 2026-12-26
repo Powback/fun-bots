@@ -11,7 +11,8 @@ setmetatable(_G, { __index = function() return setmetatable({}, { __index = func
 dofile(HERE .. '/ext/Server/Bot/BotAttacking.lua')
 local function at(x, y, z) return { soldier = { worldTransform = { trans = { x = x, y = y, z = z } } } } end
 local mates = {}
-PlayerManager = { GetPlayersByTeam = function() return mates end }
+local enemies = {}
+PlayerManager = { GetPlayersByTeam = function() return mates end, GetPlayers = function() return enemies end }
 local me = at(0, 0, 0)
 local bot = setmetatable({ m_Player = me }, Bot)
 local function check(mate, target, range)
@@ -40,6 +41,19 @@ assert(check(at(48, 0, 5), { 50, 0, 0 }), 'a mate next to the target of a rocket
 assert(not check(at(30, 0, 9), { 50, 0, 0 }), 'nobody near it')
 assert(check(at(2, 0, 0.9), { 50, 0, 0 }), 'at the shoulder of the man in front')
 assert(check(at(-30, 0, 9), { 9, 0, 0 }), 'a rocket at 9 m')
+-- an enemy right in front of a rocket meant for something behind him
+me.teamId = 1
+local function enemy(x, z) local s_Enemy = at(x, 0, z); s_Enemy.teamId = 2; enemies = { me, s_Enemy } end
+enemy(3, 0.3)
+assert(check(at(-30, 0, 9), { 50, 0, 0 }), 'an enemy at the muzzle')
+enemy(3, 4)
+assert(not check(at(-30, 0, 9), { 50, 0, 0 }), 'an enemy beside the line')
+enemy(20, 0)
+assert(not check(at(-30, 0, 9), { 50, 0, 0 }), 'an enemy 20 m away')
+enemy(3, 0.3)
+bot.m_ActiveWeapon = { type = WeaponTypes.Assault }
+assert(not check(at(-30, 0, 9), { 50, 0, 0 }), 'a rifle does not mind him')
+enemies, bot.m_ActiveWeapon = {}, { type = WeaponTypes.Rocket }
 -- something in front of the launcher, though the target is in sight; a rifle does not mind
 Vec3 = function(x, y, z) return { x = x, y = y, z = z } end
 RayCastFlags = { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 4 }

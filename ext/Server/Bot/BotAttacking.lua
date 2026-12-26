@@ -61,6 +61,22 @@ local function _MuzzleBlocked(p_From, p_X, p_Y, p_Z)
 	return false
 end
 
+---Does an enemy on foot stand right in front of the launcher? The rocket meant for a tank 120 m away hit him.
+local function _EnemyAtMuzzle(p_Player, p_From, p_X, p_Y, p_Z)
+	for _, l_Player in pairs(PlayerManager:GetPlayers()) do
+		if l_Player.teamId ~= p_Player.teamId and l_Player.soldier ~= nil then
+			local s_Pos = l_Player.soldier.worldTransform.trans
+			local s_Dx, s_Dz = s_Pos.x - p_From.x, s_Pos.z - p_From.z
+			local s_Along = s_Dx * p_X + s_Dz * p_Z
+			if s_Along > 0.2 and s_Along < BLAST_RANGE and math.abs(s_Dx * p_Z - s_Dz * p_X) < ROCKET_LANE
+				and math.abs(s_Pos.y - p_From.y - p_Y * s_Along) < 1.6 then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 ---Does a teammate on foot stand in the line of fire from the bot to p_Target, or where the gun points now (a bot that
 ---still turns to its target fires on the way)? With friendly fire on (RealityMod) one down in nine came from a
 ---teammate 1 to 6 m behind. A rocket: is one near the target?
@@ -78,7 +94,8 @@ function Bot:IsMateInFire(p_Target, p_Range)
 	local s_AimX = s_Yaw ~= nil and -math.sin(s_Yaw) or s_X / s_Length
 	local s_AimZ = s_Yaw ~= nil and math.cos(s_Yaw) or s_Z / s_Length
 	local s_Blast = self:IsBlastWeapon(self.m_ActiveWeapon)
-	self._MateFireAt, self._MateFire = s_Now, s_Blast and (s_Length < 2.0 * BLAST_RANGE or _MuzzleBlocked(s_From, s_AimX, s_Y / s_Length, s_AimZ))
+	self._MateFireAt, self._MateFire = s_Now, s_Blast and (s_Length < 2.0 * BLAST_RANGE or _MuzzleBlocked(s_From, s_AimX, s_Y / s_Length, s_AimZ)
+		or _EnemyAtMuzzle(self.m_Player, s_From, s_AimX, s_Y / s_Length, s_AimZ))
 	if self._MateFire then return true end
 	for _, l_Player in pairs(PlayerManager:GetPlayersByTeam(self.m_Player.teamId)) do
 		if l_Player ~= self.m_Player and l_Player.soldier ~= nil then
