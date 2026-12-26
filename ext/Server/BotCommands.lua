@@ -230,6 +230,33 @@ local function _WayCosts(p_Bot, p_Mesh)
 	return s_Costs
 end
 
+local ON_WAY = 0.75      -- metres from the line between two way-points: the bot is already on that part of its way (a wall
+                         -- between the two keeps him farther off)...
+local ON_WAY_HIGH = 1.0  -- ...at this height difference...
+local ON_WAY_AHEAD = 15.0 -- ...and at most so many metres into it
+
+---How many way-points at the start of a route lie behind the bot. The mesh point closest to it can be behind it, or a
+---cover point whose only way out leads back: on a gangway two bots turned round into the squads behind them for that,
+---and thirty stood there for five minutes.
+local function _Passed(p_Here, p_Start, p_Points)
+	local s_From, s_Length, s_Passed = p_Start, 0.0, 0
+	for l_Index, l_Point in ipairs(p_Points) do
+		local s_To = l_Point.Position
+		local s_X, s_Z = s_To.x - s_From.x, s_To.z - s_From.z
+		local s_Leg = math.sqrt(s_X * s_X + s_Z * s_Z)
+		if s_Leg > 0.05 then
+			local s_Along = ((p_Here.x - s_From.x) * s_X + (p_Here.z - s_From.z) * s_Z) / s_Leg
+			local s_Off = math.abs((p_Here.x - s_From.x) * s_Z - (p_Here.z - s_From.z) * s_X) / s_Leg
+			local s_Y = s_From.y + (s_To.y - s_From.y) * s_Along / s_Leg
+			if s_Along > 0.0 and s_Along <= s_Leg and s_Off <= ON_WAY and math.abs(p_Here.y - s_Y) <= ON_WAY_HIGH then s_Passed = l_Index - 1 end
+		end
+		s_Length = s_Length + s_Leg
+		if s_Length > ON_WAY_AHEAD then break end
+		s_From = s_To
+	end
+	return s_Passed
+end
+
 ---p_Flat: p_End came from a 2D map point (see _ClosestInPart).
 local function _Route(p_Bot, p_End, p_Flat)
 	local s_Mesh = m_NavZones:GetMesh()
@@ -315,6 +342,8 @@ local function _Route(p_Bot, p_End, p_Flat)
 		}
 		if l_Point.Point ~= nil then s_Leg = s_Leg + 1 end
 	end
+	local s_Start = s_Mesh.Points[s_From]
+	for _ = 1, _Passed(s_Here, Vec3(s_Start.X, s_Start.Y, s_Start.Z), s_Points) do table.remove(s_Points, 1) end
 	local s_Last = s_Mesh.Points[s_To]
 	local s_Reach = Vec3(s_Last.X, s_Last.Y, s_Last.Z)
 	local s_Off = math.sqrt((s_Reach.x - p_End.x) ^ 2 + (s_Reach.z - p_End.z) ^ 2)
