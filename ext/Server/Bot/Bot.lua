@@ -206,6 +206,8 @@ function Bot:__init(p_Player)
 	self._CrowdStepTimer = 0.0
 	self._CrowdStrafe = nil
 	self._CrowdStepStrafe = 0.0
+	-- In front of a step up (see Bot:_StepUp): seconds of standing, below zero: the jump and the pause after it.
+	self._StepTimer = 0.0
 	self._CrowdCheckTime = 0.0
 
 	-- Advanced movement.
