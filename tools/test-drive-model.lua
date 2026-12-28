@@ -22,7 +22,7 @@ SharedUtils, Utilities = utilities, utilities
 PlayerManager = { GetPlayers = function() return {} end }
 EntityManager = { GetIterator = function() return { Next = nop } end }
 RayCastFlags = { DontCheckWater = 1, DontCheckCharacter = 2, DontCheckRagdoll = 4 }
-RaycastManager = { CollisionRaycast = function() return {} end }
+RaycastManager = { CollisionRaycast = function(_, a, b) return a.x == b.x and a.z == b.z and { { position = b } } or {} end } -- ground, no walls
 for _, name in ipairs({ 'NodeCollection', 'PathSwitcher', 'BotManager', 'GameDirector', 'Globals', 'NavZones', 'PluginManager' }) do
 	package.preload[name] = function() return setmetatable({}, { __index = function() return nop end }) end
 end

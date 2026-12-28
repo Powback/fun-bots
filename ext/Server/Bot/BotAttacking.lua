@@ -26,7 +26,13 @@ end
 local MATE_LANE = 0.8         -- metres beside the line of fire a teammate is in it...
 local MATE_LANE_NEAR = 0.4    -- ... next to the shooter, whose shots have not spread there; it widens by MATE_LANE_GROWS a metre
 local MATE_LANE_GROWS = 0.05
-local MATE_RANGE = 40.0       -- metres: farther ones are left to luck
+local ROCKET_LANE = 1.2       -- ... of a rocket, from the muzzle on: it goes off at the shoulder of the man in front
+local MATE_FAR = 40.0         -- metres from which on the lane widens again, by MATE_FAR_GROWS a metre: the aim error
+local MATE_FAR_GROWS = 0.01
+local MATE_RANGE = 150.0      -- metres: farther ones are left to luck
+local MATE_BEHIND = 10.0      -- metres behind the enemy: what misses him flies on. Not with an enemy nearer than that
+local MATE_STEP = 0.2         -- seconds: a teammate who runs is also in the lane where he will be then
+local BLAST_BEHIND = 15.0     -- metres behind the target a rocket that misses it goes off
 local MATE_CHECK = 0.15       -- seconds one answer holds
 local BLAST_RANGE = 8.0       -- metres round the target a rocket hurts; nearer than twice that it is not fired
 
@@ -40,8 +46,49 @@ end
 
 ---Half the width of the line of fire p_Along metres from the shooter. With the full width from the muzzle on, a squad that
 ---stood close together in a building held its fire at an enemy two metres away for minutes.
-local function _Lane(p_Along)
-	return math.min(MATE_LANE, MATE_LANE_NEAR + MATE_LANE_GROWS * p_Along)
+local function _Lane(p_Along, p_Blast)
+	if p_Blast then return ROCKET_LANE end
+	return math.min(MATE_LANE, MATE_LANE_NEAR + MATE_LANE_GROWS * p_Along) + math.max(0.0, p_Along - MATE_FAR) * MATE_FAR_GROWS
+end
+
+---Is a teammate p_Side metres beside the line in the lane, or about to run into it? p_X, p_Z: the direction p_Side counts in.
+local function _InLane(p_Soldier, p_Side, p_X, p_Z, p_Lane)
+	if math.abs(p_Side) < p_Lane then return true end
+	if math.abs(p_Side) > p_Lane + 8.0 * MATE_STEP then return false end
+	local s_Velocity = p_Soldier.velocity
+	local s_Then = p_Side + (s_Velocity.x * p_X + s_Velocity.z * p_Z) * MATE_STEP
+	return math.abs(s_Then) < p_Lane or s_Then * p_Side < 0.0
+end
+
+---Is there something solid in front of the muzzle, near enough that a rocket hurts the one who fires it and those beside
+---him? The target can be in sight past a corner or over a sill the launcher points at: four of five mates a rocket took
+---stood 2 to 3 m from the shooter.
+local function _MuzzleBlocked(p_From, p_X, p_Y, p_Z)
+	for _, l_Height in ipairs({ 1.5, 1.1 }) do
+		local s_Ok, s_Hits = pcall(function()
+			return RaycastManager:CollisionRaycast(Vec3(p_From.x, p_From.y + l_Height, p_From.z),
+				Vec3(p_From.x + p_X * BLAST_RANGE, p_From.y + l_Height + p_Y * BLAST_RANGE, p_From.z + p_Z * BLAST_RANGE), 1, 0,
+				RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
+		end)
+		if s_Ok and s_Hits ~= nil and #s_Hits > 0 then return true end
+	end
+	return false
+end
+
+---Does an enemy on foot stand right in front of the launcher? The rocket meant for a tank 120 m away hit him.
+local function _EnemyAtMuzzle(p_Player, p_From, p_X, p_Y, p_Z)
+	for _, l_Player in pairs(PlayerManager:GetPlayers()) do
+		if l_Player.teamId ~= p_Player.teamId and l_Player.soldier ~= nil then
+			local s_Pos = l_Player.soldier.worldTransform.trans
+			local s_Dx, s_Dz = s_Pos.x - p_From.x, s_Pos.z - p_From.z
+			local s_Along = s_Dx * p_X + s_Dz * p_Z
+			if s_Along > 0.2 and s_Along < BLAST_RANGE and math.abs(s_Dx * p_Z - s_Dz * p_X) < ROCKET_LANE
+				and math.abs(s_Pos.y - p_From.y - p_Y * s_Along) < 1.6 then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 ---Does a teammate on foot stand in the line of fire from the bot to p_Target, or where the gun points now (a bot that
@@ -56,12 +103,13 @@ function Bot:IsMateInFire(p_Target, p_Range)
 	local s_From = self.m_Player.soldier.worldTransform.trans
 	local s_X, s_Y, s_Z = p_Target.x - s_From.x, p_Target.y - s_From.y, p_Target.z - s_From.z
 	local s_Length = math.max(0.01, math.sqrt(s_X * s_X + s_Z * s_Z))
-	local s_Range = math.min(s_Length, p_Range or MATE_RANGE)
+	local s_Range = p_Range ~= nil and math.min(s_Length, p_Range) or math.min(s_Length + (s_Length > MATE_BEHIND and MATE_BEHIND or 0.0), MATE_RANGE)
 	local s_Yaw = self.m_Input ~= nil and self.m_Input.authoritativeAimingYaw or nil
 	local s_AimX = s_Yaw ~= nil and -math.sin(s_Yaw) or s_X / s_Length
 	local s_AimZ = s_Yaw ~= nil and math.cos(s_Yaw) or s_Z / s_Length
 	local s_Blast = self:IsBlastWeapon(self.m_ActiveWeapon)
-	self._MateFireAt, self._MateFire = s_Now, s_Blast and s_Length < 2.0 * BLAST_RANGE
+	self._MateFireAt, self._MateFire = s_Now, s_Blast and (s_Length < 2.0 * BLAST_RANGE or _MuzzleBlocked(s_From, s_AimX, s_Y / s_Length, s_AimZ)
+		or _EnemyAtMuzzle(self.m_Player, s_From, s_AimX, s_Y / s_Length, s_AimZ))
 	if self._MateFire then return true end
 	for _, l_Player in pairs(PlayerManager:GetPlayersByTeam(self.m_Player.teamId)) do
 		if l_Player ~= self.m_Player and l_Player.soldier ~= nil then
@@ -69,10 +117,13 @@ function Bot:IsMateInFire(p_Target, p_Range)
 			local s_Dx, s_Dz = s_Pos.x - s_From.x, s_Pos.z - s_From.z
 			local s_Along = (s_Dx * s_X + s_Dz * s_Z) / s_Length
 			local s_AimAlong = s_Dx * s_AimX + s_Dz * s_AimZ
-			if (s_Along > 0.2 and s_Along < s_Range and math.abs(s_Dx * s_Z - s_Dz * s_X) / s_Length < _Lane(s_Along)
-					or s_AimAlong > 0.2 and s_AimAlong < s_Range and math.abs(s_Dx * s_AimZ - s_Dz * s_AimX) < _Lane(s_AimAlong))
+			local s_Side, s_AimSide = (s_Dx * s_Z - s_Dz * s_X) / s_Length, s_Dx * s_AimZ - s_Dz * s_AimX
+			if s_Along > 0.2 and s_Along < s_Range and _InLane(l_Player.soldier, s_Side, s_Z / s_Length, -s_X / s_Length, _Lane(s_Along, s_Blast))
 				and math.abs(s_Pos.y - s_From.y - s_Y * s_Along / s_Length) < 1.6
-				or s_Blast and (s_Dx - s_X) ^ 2 + (s_Dz - s_Z) ^ 2 < BLAST_RANGE ^ 2 then
+				or s_AimAlong > 0.2 and s_AimAlong < s_Range and _InLane(l_Player.soldier, s_AimSide, s_AimZ, -s_AimX, _Lane(s_AimAlong, s_Blast))
+				and math.abs(s_Pos.y - s_From.y - s_Y * s_AimAlong / s_Length) < 1.6
+				-- near the target of a rocket, or near the way of one that misses it
+				or s_Blast and s_Side ^ 2 + math.max(s_Length - s_Along, s_Along - s_Length - BLAST_BEHIND, 0.0) ^ 2 < BLAST_RANGE ^ 2 then
 				self._MateFire = true
 				break
 			end

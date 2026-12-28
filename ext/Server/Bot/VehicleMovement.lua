@@ -438,6 +438,9 @@ local REMOTE_DRIVE_ARMOUR_TRY = 3.5   -- ... of armour: it changes gear first, a
 local REMOTE_DRIVE_ARMOUR_MAX = 7.0
 local REMOTE_DRIVE_ROUND_AHEAD = 18.0 -- metres: a vehicle that stands this near ahead on the line is driven round
 local REMOTE_DRIVE_FORWARD_TRY = 2.0  -- seconds forward at full lock after that (a turn in three moves)
+local REMOTE_DRIVE_BEHIND = 9.0       -- metres from the vehicle's origin: a teammate this near behind stops the backing up
+local REMOTE_DRIVE_DROP = 0.35        -- metres down per metre behind it: ground it would not climb back up
+local REMOTE_DRIVE_YIELD_TIME = 2.0   -- seconds ahead a walking teammate's way is looked at
 
 -- Traffic: every vehicle's position, heading and speed, scanned once per TRAFFIC_SCAN for all drivers.
 local m_Traffic = { At = -10.0, List = {} }
@@ -469,6 +472,92 @@ local function _OnLine(p_A, p_B, p_Here)
 	local s_Hx, s_Hz = p_Here.x - p_A.x, p_Here.z - p_A.z
 	if s_Length < 0.01 then return 0.0, math.sqrt(s_Hx * s_Hx + s_Hz * s_Hz) end
 	return (s_Hx * s_X + s_Hz * s_Z) / s_Length, math.abs(s_Hx * s_Z - s_Hz * s_X) / s_Length
+end
+
+---On foot, of the driver's team, not the driver himself.
+local function _MatesOnFoot(p_Player)
+	local s_List = {}
+	for _, l_Player in pairs(PlayerManager:GetPlayers()) do
+		local s_Soldier = l_Player.soldier
+		if l_Player.teamId == p_Player.teamId and s_Soldier ~= nil and l_Player ~= p_Player
+			and (l_Player.controlledControllable == nil or l_Player.controlledControllable == s_Soldier) then
+			s_List[#s_List + 1] = l_Player
+		end
+	end
+	return s_List
+end
+
+---What keeps the vehicle from backing up: 'mate', a teammate behind it (three men in one round were run over by a
+---vehicle that backed up), or 'drop', ground that falls away (three vehicles in two rounds backed off the same ramp and
+---never came up again). nil: free.
+local function _Behind(p_Bot, p_Here, p_Forward, p_Half)
+	local s_Flat = math.max(0.1, math.sqrt(p_Forward.x * p_Forward.x + p_Forward.z * p_Forward.z))
+	local s_X, s_Z = -p_Forward.x / s_Flat, -p_Forward.z / s_Flat
+	for _, l_Player in ipairs(_MatesOnFoot(p_Bot.m_Player)) do
+		local s_Pos = l_Player.soldier.worldTransform.trans
+		local s_Dx, s_Dz = s_Pos.x - p_Here.x, s_Pos.z - p_Here.z
+		local s_Along = s_Dx * s_X + s_Dz * s_Z
+		if s_Along > 0.0 and s_Along < REMOTE_DRIVE_BEHIND and math.abs(s_Dx * s_Z - s_Dz * s_X) < REMOTE_DRIVE_YIELD_SIDE
+			and math.abs(s_Pos.y - p_Here.y) < 4.0 then
+			return 'mate'
+		end
+	end
+	local s_Distance = p_Half + 1.5
+	local s_Ok, s_Hits = pcall(function()
+		local s_Px, s_Pz = p_Here.x + s_X * s_Distance, p_Here.z + s_Z * s_Distance
+		return RaycastManager:CollisionRaycast(Vec3(s_Px, p_Here.y + 3.0, s_Pz), Vec3(s_Px, p_Here.y - REMOTE_DRIVE_DROP * s_Distance, s_Pz), 1, 0,
+			RayCastFlags.DontCheckWater | RayCastFlags.DontCheckCharacter | RayCastFlags.DontCheckRagdoll)
+	end)
+	if s_Ok and s_Hits ~= nil and #s_Hits == 0 then return 'drop' end
+	return nil
+end
+
+---Is a teammate on foot, now or in the next moments, on the vehicle's way: straight ahead of the nose, or on the route
+---line it is about to follow? Second value: right at the nose. Along the nose only, it met the ones behind a bend and
+---those who ran across too late.
+local function _MateAhead(p_Bot, p_Here, p_Forward, p_Points, p_Speed, p_Now)
+	-- as far ahead as the vehicle needs to stop (attempt 85: 3 friendly roadkills with an 8 m look-ahead, while 14 m/s
+	-- needs ~24 m), plus a margin
+	local s_Reach = math.max(REMOTE_DRIVE_YIELD_AHEAD, p_Speed * p_Speed / (2.0 * REMOTE_DRIVE_DECEL) + 4.0)
+	local s_Seen, s_Before = {}, p_Bot._RemoteYieldSeen or {}
+	p_Bot._RemoteYieldSeen = s_Seen
+	local s_Blocked, s_Close = false, false
+	for _, l_Player in ipairs(_MatesOnFoot(p_Bot.m_Player)) do
+		local s_Pos = l_Player.soldier.worldTransform.trans
+		local s_Dx, s_Dz = s_Pos.x - p_Here.x, s_Pos.z - p_Here.z
+		if s_Dx * s_Dx + s_Dz * s_Dz < (s_Reach + 10.0) ^ 2 and math.abs(s_Pos.y - p_Here.y) < 6.0 then
+			local s_Key = l_Player.id or l_Player
+			local s_Last = s_Before[s_Key]
+			s_Seen[s_Key] = { X = s_Pos.x, Z = s_Pos.z, At = p_Now }
+			local s_Vx, s_Vz = 0.0, 0.0
+			if s_Last ~= nil and p_Now - s_Last.At > 0.05 and p_Now - s_Last.At < 1.0 then
+				s_Vx, s_Vz = (s_Pos.x - s_Last.X) / (p_Now - s_Last.At), (s_Pos.z - s_Last.Z) / (p_Now - s_Last.At)
+			end
+			-- where he is when the vehicle gets there
+			local s_Time = math.min(REMOTE_DRIVE_YIELD_TIME, math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz) / math.max(2.0, p_Speed))
+			for _, l_Time in ipairs({ 0.0, s_Time }) do
+				local s_X, s_Z = s_Dx + s_Vx * l_Time, s_Dz + s_Vz * l_Time
+				local s_Ahead = s_X * p_Forward.x + s_Z * p_Forward.z
+				if s_Ahead > 0.0 and s_Ahead < s_Reach and math.abs(s_X * p_Forward.z - s_Z * p_Forward.x) < REMOTE_DRIVE_YIELD_SIDE then
+					s_Blocked = true
+					if l_Time == 0.0 and s_Ahead < REMOTE_DRIVE_YIELD_CLOSE then s_Close = true end
+				end
+				local s_From, s_Way = p_Here, 0.0
+				for l_Index = 1, #p_Points do
+					if s_Blocked or s_Way >= s_Reach then break end
+					local s_To = p_Points[l_Index].Position
+					local s_Length = math.sqrt((s_To.x - s_From.x) ^ 2 + (s_To.z - s_From.z) ^ 2)
+					local s_Along, s_Off = _OnLine(s_From, s_To, { x = p_Here.x + s_X, z = p_Here.z + s_Z })
+					if s_Along > 0.0 and s_Along < s_Length and s_Way + s_Along > REMOTE_DRIVE_HULL and s_Way + s_Along < s_Reach
+						and s_Off < REMOTE_DRIVE_YIELD_SIDE then
+						s_Blocked = true
+					end
+					s_From, s_Way = s_To, s_Way + s_Length
+				end
+			end
+		end
+	end
+	return s_Blocked, s_Close
 end
 
 ---The point on the route line to steer for, p_Distance ahead of the place on it nearest to the vehicle. Steering for the
@@ -673,28 +762,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	local s_Now0 = Utilities:GetTime()
 	if s_Now0 - (p_Bot._RemoteYieldCheckAt or -10.0) > 0.25 then
 		p_Bot._RemoteYieldCheckAt = s_Now0
-		p_Bot._RemoteYieldBlocked = false
-		p_Bot._RemoteYieldClose = false
-		local s_Forward0 = s_Vehicle.transform.forward
-		-- look as far ahead as the vehicle needs to stop (attempt 85: 3 friendly roadkills with an 8 m look-ahead,
-		-- while 14 m/s needs ~24 m), plus a margin
-		local s_YieldAhead = math.max(REMOTE_DRIVE_YIELD_AHEAD, s_Speed * s_Speed / (2.0 * REMOTE_DRIVE_DECEL) + 4.0)
-		local s_Team = p_Bot.m_Player.teamId
-		for _, l_Player in pairs(PlayerManager:GetPlayers()) do
-			local s_Soldier = l_Player.soldier
-			if l_Player.teamId == s_Team and s_Soldier ~= nil and l_Player ~= p_Bot.m_Player
-				and (l_Player.controlledControllable == nil or l_Player.controlledControllable == s_Soldier) then
-				local s_Pos = s_Soldier.worldTransform.trans
-				local s_Dx, s_Dz = s_Pos.x - s_Here.x, s_Pos.z - s_Here.z
-				local s_Ahead = s_Dx * s_Forward0.x + s_Dz * s_Forward0.z
-				local s_Side = math.abs(s_Dx * s_Forward0.z - s_Dz * s_Forward0.x)
-				if s_Ahead > 0.0 and s_Ahead < s_YieldAhead and s_Side < REMOTE_DRIVE_YIELD_SIDE then
-					p_Bot._RemoteYieldBlocked = true
-					-- right at the nose: never creep on, whatever the wait
-					if s_Ahead < REMOTE_DRIVE_YIELD_CLOSE then p_Bot._RemoteYieldClose = true end
-				end
-			end
-		end
+		p_Bot._RemoteYieldBlocked, p_Bot._RemoteYieldClose = _MateAhead(p_Bot, s_Here, s_Vehicle.transform.forward, s_Points, s_Speed, s_Now0)
 		if p_Bot._RemoteYieldBlocked then
 			p_Bot._RemoteYieldSince = p_Bot._RemoteYieldSince or s_Now0
 		else
@@ -741,7 +809,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 		p_Bot._RemoteTrafficSince = nil
 	end
 	p_Bot._RemoteSpeedCap = s_Cap
-	p_Bot._RemoteSpeed = s_Speed
+	p_Bot._RemoteSpeed = s_Velocity.x * s_Forward.x + s_Velocity.z * s_Forward.z
 	-- Steering. The aim is a place on the route line; what it cannot reach by driving forward it backs up for, nose
 	-- swinging towards the aim, until that lies ahead: a car does not turn on the spot, and driving on it circled the
 	-- place for minutes (three of three rides in a bots-only round).
@@ -791,6 +859,17 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 		end
 	end
 	if p_Bot._RemoteReverseUntil ~= nil then
+		if s_Now - (p_Bot._RemoteBehindAt or -10.0) > 0.2 then
+			p_Bot._RemoteBehindAt = s_Now
+			p_Bot._RemoteBehind = _Behind(p_Bot, s_Here, s_Forward, s_Armour and 4.0 or 3.0)
+		end
+		if p_Bot._RemoteBehind == 'mate' then
+			p_Bot._RemoteReverseUntil, p_Bot._RemoteSpeedCap = nil, 0.0 -- stands until he is gone (VehicleCommands sends him aside)
+			return
+		elseif p_Bot._RemoteBehind == 'drop' then
+			p_Bot._RemoteReverseUntil, p_Bot._RemoteForwardUntil = nil, s_Now + REMOTE_DRIVE_FORWARD_TRY
+			return
+		end
 		local s_Since = s_Now - (p_Bot._RemoteReverseUntil - s_ReverseMax)
 		-- the nose has come round (a full reverse would overshoot), or something behind: forward again for a moment
 		local s_Done = p_Bot._RemoteReverseSteer and s_AimDot > REMOTE_DRIVE_REVERSE_DONE_DOT
@@ -973,10 +1052,12 @@ function VehicleMovement:UpdateSpeedOfMovementVehicle(p_DeltaTime, p_Bot, p_Atta
 			end
 		elseif p_Bot.m_ActiveSpeedValue ~= BotMoveSpeeds.NoMovement then
 			p_Bot._BrakeTimer = 0.7
-			if p_Bot._RemoteWalk ~= nil and p_Bot._RemoteSpeedCap ~= nil and (p_Bot._RemoteSpeed or 0) > p_Bot._RemoteSpeedCap then
-				-- a remote drive over its corner / narrow / top speed cap: off the throttle and on the brake
+			if p_Bot._RemoteWalk ~= nil and p_Bot._RemoteSpeedCap ~= nil
+				and (p_Bot._RemoteSpeedCap <= 0.0 or (p_Bot._RemoteSpeed or 0) > p_Bot._RemoteSpeedCap) then
+				-- a remote drive over its corner / narrow / top speed cap: off the throttle and on the brake. Not when it
+				-- stands: the brake is the reverse gear, and a vehicle that waited for a soldier backed away from him
 				p_Bot:_SetInput(EntryInputActionEnum.EIAThrottle, 0.0)
-				p_Bot:_SetInput(EntryInputActionEnum.EIABrake, 1.0)
+				p_Bot:_SetInput(EntryInputActionEnum.EIABrake, (p_Bot._RemoteSpeed or 0) > 0.5 and 1.0 or 0.0)
 			else
 				p_Bot:_SetInput(EntryInputActionEnum.EIAThrottle, s_SpeedVal)
 			end

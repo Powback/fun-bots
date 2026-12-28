@@ -40,6 +40,8 @@ BotCommands = class('BotCommands')
 local m_Logger = Logger('BotCommands', true)
 ---@type BotManager
 local m_BotManager = require('BotManager')
+---@type JamFlow
+local m_JamFlow = require('JamFlow')
 local m_Vehicles = require('Vehicles')
 ---@type NavZones
 local m_NavZones = require('NavZones')
@@ -182,6 +184,7 @@ local JAM_SOLDIERS = 3
 local JAM_COST = 5.0
 local JAM_SPEED = 0.7      -- m/s: slower than this he stands
 local JAM_INTERVAL = 2.0   -- seconds one count is used
+local FLOW_CHECK = 1.0     -- seconds between two looks for bots that stand in a one-way passage
 local JAM_WAITS = 2        -- times STUCK_TIME a bot waits in a jam before it looks (once) for a way round
 local m_Jams = { Mesh = nil, Time = -math.huge, Costs = {} }
 
@@ -225,6 +228,33 @@ local function _WayCosts(p_Bot, p_Mesh)
 	for l_Index, l_Metres in pairs(s_Danger) do s_Costs[l_Index] = l_Metres end
 	for l_Index, l_Metres in pairs(s_Jams) do s_Costs[l_Index] = (s_Costs[l_Index] or 0.0) + l_Metres end
 	return s_Costs
+end
+
+local ON_WAY = 0.75      -- metres from the line between two way-points: the bot is already on that part of its way (a wall
+                         -- between the two keeps him farther off)...
+local ON_WAY_HIGH = 1.0  -- ...at this height difference...
+local ON_WAY_AHEAD = 15.0 -- ...and at most so many metres into it
+
+---How many way-points at the start of a route lie behind the bot. The mesh point closest to it can be behind it, or a
+---cover point whose only way out leads back: on a gangway two bots turned round into the squads behind them for that,
+---and thirty stood there for five minutes.
+local function _Passed(p_Here, p_Start, p_Points)
+	local s_From, s_Length, s_Passed = p_Start, 0.0, 0
+	for l_Index, l_Point in ipairs(p_Points) do
+		local s_To = l_Point.Position
+		local s_X, s_Z = s_To.x - s_From.x, s_To.z - s_From.z
+		local s_Leg = math.sqrt(s_X * s_X + s_Z * s_Z)
+		if s_Leg > 0.05 then
+			local s_Along = ((p_Here.x - s_From.x) * s_X + (p_Here.z - s_From.z) * s_Z) / s_Leg
+			local s_Off = math.abs((p_Here.x - s_From.x) * s_Z - (p_Here.z - s_From.z) * s_X) / s_Leg
+			local s_Y = s_From.y + (s_To.y - s_From.y) * s_Along / s_Leg
+			if s_Along > 0.0 and s_Along <= s_Leg and s_Off <= ON_WAY and math.abs(p_Here.y - s_Y) <= ON_WAY_HIGH then s_Passed = l_Index - 1 end
+		end
+		s_Length = s_Length + s_Leg
+		if s_Length > ON_WAY_AHEAD then break end
+		s_From = s_To
+	end
+	return s_Passed
 end
 
 ---p_Flat: p_End came from a 2D map point (see _ClosestInPart).
@@ -292,7 +322,8 @@ local function _Route(p_Bot, p_End, p_Flat)
 		end
 	end
 
-	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, _WayCosts(p_Bot, s_Mesh))
+	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, _WayCosts(p_Bot, s_Mesh), nil,
+		m_JamFlow:Costs(s_Mesh, m_Utilities:GetTime()))
 	if s_Route == nil then return nil, 'no route over the nav-mesh' end
 
 	-- Every way-point remembers the mesh connection it belongs to (From-To): a bot stuck on it reports that
@@ -311,6 +342,8 @@ local function _Route(p_Bot, p_End, p_Flat)
 		}
 		if l_Point.Point ~= nil then s_Leg = s_Leg + 1 end
 	end
+	local s_Start = s_Mesh.Points[s_From]
+	for _ = 1, _Passed(s_Here, Vec3(s_Start.X, s_Start.Y, s_Start.Z), s_Points) do table.remove(s_Points, 1) end
 	local s_Last = s_Mesh.Points[s_To]
 	local s_Reach = Vec3(s_Last.X, s_Last.Y, s_Last.Z)
 	local s_Off = math.sqrt((s_Reach.x - p_End.x) ^ 2 + (s_Reach.z - p_End.z) ^ 2)
@@ -430,6 +463,7 @@ local function _MateAhead(p_Bot, p_Here, p_Next)
 end
 
 local VEHICLE_ATTACH = 25.0   -- metres: the drivable ground must begin this close to the vehicle
+local VEHICLE_CLOSED = 1000.0 -- route cost of a mesh point (VehicleCommands' CLOSED_COST) from which on no route starts there
 local VEHICLE_HULL = 3.5     -- metres from the vehicle's origin the clear-line check starts (outside its own hull)
 local VEHICLE_ATTACH_GRADE = 0.3 -- the first point may not be further up than this per metre
 local ATTACH_RAYS = 6        -- clear-line checks per route at most
@@ -483,15 +517,29 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 	-- ATTACH_RAYS of them; ahead of the nose preferred, then any direction, then the closest point as before.
 	local s_From = nil
 	local s_Forward = s_Vehicle.transform.forward
+	-- Plugin hook: extra costs per mesh point (e.g. round vehicles left stuck on a road), nil for none.
+	-- Hook receives (vehicleMesh) and returns a point index -> cost table.
+	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh) or m_VehicleCommands:WreckDanger(s_Mesh, s_Vehicle)
 	local s_Candidates = m_NavZones:PointsAround(s_Mesh, s_Here, VEHICLE_ATTACH) or {}
+	-- not from the far side of the barrier it is stuck at: a low one does not stop the ray below
+	local s_Open = {}
+	for _, l_Index in ipairs(s_Candidates) do
+		if s_Danger == nil or (s_Danger[l_Index] or 0) < VEHICLE_CLOSED then s_Open[#s_Open + 1] = l_Index end
+	end
+	local s_Fewer = #s_Open > 0 and #s_Open < #s_Candidates
+	if s_Fewer then s_Candidates = s_Open end
 	local s_Ahead, s_Any = {}, {}
 	for _, l_Index in ipairs(s_Candidates) do
 		local l_Point = s_Mesh.Points[l_Index]
 		local s_Dx, s_Dz = l_Point.X - s_Here.x, l_Point.Z - s_Here.z
 		local s_D = math.sqrt(s_Dx * s_Dx + s_Dz * s_Dz)
+		-- not a scrap of ground with a guessed gap as its only way: a Humvee in its shed was sent to one behind the
+		-- wall beside it, five rounds out of five
+		local s_Ways = s_Mesh.Neighbours ~= nil and s_Mesh.Neighbours[l_Index] or {}
+		local s_Joined = #s_Ways ~= 1 or not s_Ways[1].Unsure
 		-- and not up a slope steeper than a transport climbs (engine climb test: ~0.25-0.3 from a standstill): a
 		-- transport that slid off a road (attempt 82, (-5,154,139)) was re-routed to a point 6 m up a 0.6 grade
-		if s_D > VEHICLE_HULL + 0.5 and s_D <= VEHICLE_ATTACH and math.abs(l_Point.Y - s_Here.y) <= 2.5
+		if s_Joined and s_D > VEHICLE_HULL + 0.5 and s_D <= VEHICLE_ATTACH and math.abs(l_Point.Y - s_Here.y) <= 2.5
 			and (l_Point.Y - s_Here.y) / s_D <= VEHICLE_ATTACH_GRADE then
 			local s_Dot = (s_Dx * s_Forward.x + s_Dz * s_Forward.z) / s_D
 			local s_Entry = { Index = l_Index, D = s_D }
@@ -521,6 +569,7 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 			end
 		end
 	end
+	if s_From == nil and s_Fewer and s_Any[1] ~= nil then s_From = s_Any[1].Index end
 	if s_From == nil then s_From = m_NavZones:Closest(s_Mesh, s_Here, nil, VEHICLE_ATTACH) end
 	if s_From == nil then return nil, string.format('no drivable ground within %d m', VEHICLE_ATTACH) end
 	local s_First = s_Mesh.Points[s_From]
@@ -528,21 +577,24 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 	-- the vehicle's class: edges that pass something only some classes break (a guardrail a tank drives
 	-- through, a transport does not) are open to those classes only
 	local s_Class = m_NavZones:VehicleClassBit(s_Mesh, s_Vehicle)
-	local s_Parts = m_NavZones:ClassParts(s_Mesh, s_Class)
-	local s_To = _ClosestInPart(s_Mesh, s_Parts[s_From], p_End, s_Parts)
-	if s_To == nil or s_To == s_From then return nil, 'no useful reachable vehicle route' end
-	if p_Park then s_To = _ParkingPlace(s_Mesh, s_To, p_End, s_Parts, m_VehicleCommands:Standing(s_Vehicle)) end
-	local s_Last = s_Mesh.Points[s_To]
+	local s_Costs = m_VehicleCommands:TankRoads(s_Mesh, s_Vehicle)
 	local s_StartDistance = math.sqrt((s_Here.x - p_End.x) ^ 2 + (s_Here.z - p_End.z) ^ 2)
-	local s_EndDistance = math.sqrt((s_Last.X - p_End.x) ^ 2 + (s_Last.Z - p_End.z) ^ 2)
-	if s_StartDistance - s_EndDistance < VEHICLE_PROGRESS then
-		return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
-			math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
+	local s_To, s_Last, s_EndDistance, s_Route = nil, nil, 0.0, nil
+	-- the part first; when a one-way connection keeps it from there, what it really gets to
+	for _, l_Part in ipairs({ 'part', 'reach' }) do
+		local s_Parts = l_Part == 'part' and m_NavZones:ClassParts(s_Mesh, s_Class) or m_NavZones:Reach(s_Mesh, s_From, s_Class)
+		s_To = _ClosestInPart(s_Mesh, s_Parts[s_From], p_End, s_Parts)
+		if s_To == nil or s_To == s_From then return nil, 'no useful reachable vehicle route' end
+		if p_Park then s_To = _ParkingPlace(s_Mesh, s_To, p_End, s_Parts, m_VehicleCommands:Standing(s_Vehicle)) end
+		s_Last = s_Mesh.Points[s_To]
+		s_EndDistance = math.sqrt((s_Last.X - p_End.x) ^ 2 + (s_Last.Z - p_End.z) ^ 2)
+		if s_StartDistance - s_EndDistance < VEHICLE_PROGRESS then
+			return nil, string.format('the drivable ground ends %d m from the objective, only %d m closer than here',
+				math.floor(s_EndDistance), math.floor(s_StartDistance - s_EndDistance))
+		end
+		s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class, s_Costs)
+		if s_Route ~= nil then break end
 	end
-	-- Plugin hook: extra costs per mesh point (e.g. round vehicles left stuck on a road), nil for none.
-	-- Hook receives (vehicleMesh) and returns a point index -> cost table.
-	local s_Danger = m_PluginManager:CallHook('BotCommands:VehicleRouteDanger', s_Mesh) or m_VehicleCommands:WreckDanger(s_Mesh, s_Vehicle)
-	local s_Route = m_NavZones:Route(s_Mesh, s_From, s_To, p_Bot.m_RouteSeed, s_Danger, s_Class)
 	if s_Route == nil then return nil, 'no route over the vehicle mesh' end
 	local s_Points = {}
 	if (s_First.X - s_Here.x) ^ 2 + (s_First.Z - s_Here.z) ^ 2 > 9.0 then
@@ -759,6 +811,7 @@ function BotCommands:OnLevelDestroy()
 	self.m_Commands = {}
 	self.m_CoverTaken = {}
 	self.m_Fire = {}
+	m_JamFlow:OnLevelDestroy()
 	m_VehicleCommands:OnLevelDestroy()
 end
 
@@ -827,6 +880,70 @@ function BotCommands:_AtCensus()
 	end
 end
 
+---Bots that hold their place in a one-way passage step out of it: a leader who waited at its end for his stragglers kept
+---the squads behind him in it.
+function BotCommands:_ClearJams(p_Now)
+	local s_Mesh = m_NavZones:GetMesh()
+	if s_Mesh == nil or p_Now - (self.m_FlowAt or -math.huge) < FLOW_CHECK then return end
+	self.m_FlowAt = p_Now
+	if m_JamFlow:Costs(s_Mesh, p_Now) == nil then return end
+	for _, l_Bot in ipairs(m_BotManager:GetBots()) do
+		local s_Soldier = l_Bot.m_Player ~= nil and l_Bot.m_Player.soldier or nil
+		if s_Soldier ~= nil and l_Bot._RemoteWalk ~= nil and l_Bot._CommandFollow == nil and #l_Bot._FollowWayPoints == 0
+			and l_Bot.m_Player.attachedControllable == nil then
+			local s_Point = m_NavZones:Closest(s_Mesh, s_Soldier.worldTransform.trans)
+			local s_Out = s_Point ~= nil and m_JamFlow:WayOut(s_Mesh, s_Point, p_Now) or nil
+			if s_Out ~= nil then
+				table.insert(s_Out, 1, s_Point)
+				local s_Points = {}
+				for _, l_Position in ipairs(m_NavZones:Positions(s_Mesh, s_Out)) do
+					s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Normal, Position = l_Position.Position }
+				end
+				l_Bot._TargetPoint, l_Bot._NextTargetPoint = nil, nil
+				l_Bot._FollowWayPoints = s_Points
+			end
+		end
+	end
+end
+
+local ASIDE_AHEAD = 10.0 -- metres from a vehicle: a bot that only stands there steps out of its way...
+local ASIDE_LINE = 2.5   -- ...when it stands this near the vehicle's line
+local ASIDE_TO = 4.0     -- ...to this far from it
+local ASIDE_SNAP = 1.5   -- metres: walkable ground this near to the place
+
+---Bots of the driver's team that stand in front of or behind his vehicle step aside. They held the ground they were told to
+---hold, a driver never runs over one that near, and so three of eleven rides stood before a waiting squad.
+---@param p_Driver Bot
+function BotCommands:_StepAside(p_Driver, p_Vehicle)
+	local s_Mesh = m_NavZones:GetMesh()
+	if s_Mesh == nil then return end
+	local s_Here, s_Forward = p_Vehicle.transform.trans, p_Vehicle.transform.forward
+	for _, l_Bot in ipairs(m_BotManager:GetBots()) do
+		local s_Player = l_Bot.m_Player
+		local s_Soldier = s_Player ~= nil and s_Player.soldier or nil
+		if s_Soldier ~= nil and l_Bot ~= p_Driver and s_Player.teamId == p_Driver.m_Player.teamId and l_Bot._RemoteWalk ~= nil
+			and l_Bot._CommandFollow == nil and #l_Bot._FollowWayPoints == 0 and s_Player.attachedControllable == nil then
+			local s_Pos = s_Soldier.worldTransform.trans
+			local s_Dx, s_Dz = s_Pos.x - s_Here.x, s_Pos.z - s_Here.z
+			local s_Side = s_Dx * s_Forward.z - s_Dz * s_Forward.x
+			if math.abs(s_Dx * s_Forward.x + s_Dz * s_Forward.z) < ASIDE_AHEAD and math.abs(s_Side) < ASIDE_LINE and math.abs(s_Pos.y - s_Here.y) < 3.0 then
+				for _, l_Sign in ipairs(s_Side >= 0.0 and { 1, -1 } or { -1, 1 }) do
+					local s_Move = l_Sign * ASIDE_TO - s_Side
+					local s_To = Vec3(s_Pos.x + s_Forward.z * s_Move, s_Pos.y, s_Pos.z - s_Forward.x * s_Move)
+					local s_Point = m_NavZones:Closest(s_Mesh, s_To)
+					s_Point = s_Point ~= nil and s_Mesh.Points[s_Point] or nil
+					if s_Point ~= nil and math.abs(s_Point.Y - s_Pos.y) < 1.0
+						and math.sqrt((s_Point.X - s_To.x) ^ 2 + (s_Point.Z - s_To.z) ^ 2) < (s_Point.Clearance or 0.0) + ASIDE_SNAP then
+						l_Bot._TargetPoint, l_Bot._NextTargetPoint = nil, nil
+						l_Bot._FollowWayPoints = { { SpeedMode = BotMoveSpeeds.Normal, Position = Vec3(s_To.x, s_Point.Y, s_To.z) } }
+						break
+					end
+				end
+			end
+		end
+	end
+end
+
 function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 	-- the live engine's verdict on the vehicle mesh, a few hundred rays per pass until it is done
 	if not self.m_VehicleCheckFailed then
@@ -854,6 +971,9 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 			if l_Fire.Bot._ShootPlayer ~= nil and l_Fire.Bot._ShootPlayer == l_Fire.Target then l_Fire.Bot:AbortAttack() end
 		end
 	end
+
+	local s_Ok, s_Error = pcall(function() self:_ClearJams(s_Now) end)
+	if not s_Ok then m_Logger:Write('one-way passages failed: ' .. tostring(s_Error)) end
 
 	for l_Id, l_State in pairs(self.m_Commands) do
 		local s_Walking, s_Arrived, s_Lost, s_Stuck = 0, 0, 0, 0
@@ -887,6 +1007,16 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 					l_Entry.Arrived = true
 					s_Bot._FollowWayPoints = {} -- hold the spot
 					s_Arrived = s_Arrived + 1
+				elseif s_Next ~= nil and s_Next.EdgeFrom ~= nil and s_Now - (l_Entry.TurnedAt or -math.huge) > STUCK_TIME
+					and m_JamFlow:IsAgainst(m_NavZones:GetMesh(), s_Next, s_Now) then
+					-- against the one-way: turn round, or take the other way
+					l_Entry.TurnedAt, l_Entry.AnchorTime = s_Now, s_Now
+					local s_Points = _Route(s_Bot, l_Entry.Target or l_Entry.End, l_Entry.Flat)
+					if s_Points ~= nil then
+						_Command(s_Bot, l_Id, s_Points, l_Entry.Options)
+						l_Entry.Waypoint, l_Entry.BestDistance = nil, nil
+					end
+					s_Walking = s_Walking + 1
 				elseif s_Next and (s_Next ~= l_Entry.Waypoint or s_Distance <= l_Entry.BestDistance - 1.0) then
 					-- Circling and strafing can move a metre without advancing along the route.
 					l_Entry.Waypoint, l_Entry.BestDistance, l_Entry.AnchorTime = s_Next, s_Distance, s_Now
@@ -895,6 +1025,10 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 					and _MateAhead(s_Bot, s_Here, s_Next.Position) then
 					-- the way is free but for others of the team: no penalty on the connection, no way round
 					l_Entry.Crowd = (l_Entry.Crowd or 0) + 1
+					local s_Flow = m_JamFlow:Report(m_NavZones:GetMesh(), s_Next, m_BotManager:GetBots(), s_Now)
+					if s_Flow ~= nil then
+						m_Logger:Write(string.format('jam at (%.0f, %.0f, %.0f): one-way now, %s', s_Here.x, s_Here.y, s_Here.z, s_Flow))
+					end
 					l_Entry.AnchorTime = s_Now
 					s_Walking = s_Walking + 1
 					if l_Entry.Crowd == JAM_WAITS then
@@ -962,7 +1096,8 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 end
 
 m_VehicleCommands:Init({ Command = _Command, Carries = _Carries, Status = _Status,
-	Route = function(p_Bot, p_End, p_Park) return BotCommands:RouteVehicle(p_Bot, p_End, p_Park) end })
+	Route = function(p_Bot, p_End, p_Park) return BotCommands:RouteVehicle(p_Bot, p_End, p_Park) end,
+	StepAside = function(p_Driver, p_Vehicle) return BotCommands:_StepAside(p_Driver, p_Vehicle) end })
 
 if g_BotCommands == nil then
 	---@type BotCommands

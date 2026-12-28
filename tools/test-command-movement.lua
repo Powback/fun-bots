@@ -27,9 +27,11 @@ local nav = {
 }
 package.loaded.NavZones = nav
 package.loaded['__shared/Utilities'] = { GetTime=function() return now end }
-for _,name in ipairs({'BotManager','Vehicles','PluginManager','NavRoutes','NodeCollection','PathSwitcher','Debug/DebugBridge'}) do
+for _,name in ipairs({'BotManager','JamFlow','Vehicles','PluginManager','NavRoutes','NodeCollection','PathSwitcher','Debug/DebugBridge'}) do
 	package.loaded[name] = {}
 end
+package.loaded.BotManager.GetBots = function() return {} end
+package.loaded.JamFlow = { Costs = function() end, Report = function() end, IsAgainst = function() return false end }
 package.loaded.NavRoutes.Danger = function(_, seed, team) return seed == 7 and team == 2 and danger or nil end
 PlayerManager = { GetPlayers = function() return {} end }
 Bot, g_BotCommands = class(), {}
@@ -128,4 +130,13 @@ local function Jumps(rise, seconds)
 end
 assert(Jumps(1.0, 0.7)==0 and Jumps(1.0, 5.0)==2, 'step up: '..Jumps(1.0, 5.0))
 assert(Jumps(0.0, 5.0)==0 and Jumps(3.0, 5.0)==0, 'jumps without a step')
+-- on a gangway, the closest point behind him (a cover point): he does not turn round for the way-points he has passed
+local s_Positions = nav.Positions
+nav.Positions = function() return { {Position=Vec3(-3,0,0),Point=2,Flags=0}, {Position=Vec3(3,0,0),Flags=0}, {Position=Vec3(20,0,0),Point=2,Flags=0} } end
+for l_X, l_Case in pairs({ [1.0] = {0.0, 0.6, 2, 3}, [5.0] = {0.0, -0.6, 1, 20}, [-3.5] = {0.0, 0.0, 3, -3}, [2.0] = {0.0, 1.5, 3, -3}, [2.5] = {3.0, 0.0, 3, -3} }) do
+	transform.trans=Vec3(l_X,l_Case[1],l_Case[2])
+	local s_Way = executor:RouteBot(bot,Vec3(20,0,0))
+	assert(#s_Way==l_Case[3]+1 and s_Way[1].Position.x==l_Case[4], 'way from '..l_X..': '..#s_Way..' points, first '..s_Way[1].Position.x)
+end
+nav.Positions = s_Positions
 print('PASS: Commander mesh approach, obstacle ownership and reroute on oscillation')

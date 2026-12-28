@@ -34,6 +34,7 @@ package.loaded['__shared/Utilities'] = { GetTime = function() return now end }
 for _, name in ipairs({ 'Vehicles', 'PluginManager', 'NavRoutes', 'NodeCollection', 'PathSwitcher', 'Debug/DebugBridge' }) do package.loaded[name] = {} end
 Config, Registry, Debug = {}, { BOT = {} }, { Server = {} }
 g_BotCommands = {}
+package.loaded.JamFlow = { Costs = function() end, Report = function() end, IsAgainst = function() return false end }
 VehicleTypes = { NoVehicle = 0, IFV = 3 }
 package.loaded.Vehicles.FindOutVehicleType = function(_, p) return p.Vehicle or 0 end
 package.loaded.VehicleCommands = setmetatable({}, { __index = function() return function() end end })

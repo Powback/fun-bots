@@ -41,21 +41,21 @@ function Weapon:learnStatsValues()
 	---@type BulletEntityData
 	local s_BulletData = nil
 
-	s_Blueprint, s_Success = g_EbxEditUtils:GetWritableInstance(self:getResourcePath())
+	s_Blueprint, s_Success = g_EbxEditUtils:GetInstance(self:getResourcePath())
 
 	if not s_Success then
 		m_Logger:Warning('No blueprint for: ' .. self.name)
 		return
 	end
 
-	s_FireData, s_Success = g_EbxEditUtils:GetWritableContainer(s_Blueprint, 'Weapon.Object.WeaponFiring.PrimaryFire')
+	s_FireData, s_Success = g_EbxEditUtils:GetContainer(s_Blueprint, 'Weapon.Object.WeaponFiring.PrimaryFire')
 
 	if not s_Success then
 		m_Logger:Warning('No fireData for: ' .. self.name)
 		return
 	end
 
-	s_AiData, s_Success = g_EbxEditUtils:GetWritableContainer(s_Blueprint, 'Weapon.Object.aiData')
+	s_AiData, s_Success = g_EbxEditUtils:GetContainer(s_Blueprint, 'Weapon.Object.aiData')
 
 	if not s_Success then
 		m_Logger:Warning('No aiData for: ' .. self.name)
@@ -188,7 +188,7 @@ function Weapon:learnStatsValues()
 	self.pauseCycle = s_FirePause -- (aiData.maxBurstCoolDownTime + aiData.minBurstCoolDownTime) / 2
 	self.delayed = s_DelayedShot
 
-	s_BulletData, s_Success = g_EbxEditUtils:GetWritableContainer(s_FireData, 'shot.ProjectileData')
+	s_BulletData, s_Success = g_EbxEditUtils:GetContainer(s_FireData, 'shot.ProjectileData')
 
 	if not s_Success then
 		m_Logger:Write('No bulletData for: ' .. self.name)

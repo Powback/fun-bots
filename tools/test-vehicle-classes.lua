@@ -41,6 +41,11 @@ assert(nz:Route(mesh, 1, 3) ~= nil, 'no class: the mesh as baked')
 local tankParts, humveeParts = nz:ClassParts(mesh, tank), nz:ClassParts(mesh, humvee)
 assert(tankParts[1] == tankParts[3], 'one part for the tank')
 assert(humveeParts[1] == humveeParts[2] and humveeParts[2] ~= humveeParts[3], 'two parts for the transport')
+-- what it gets to from a point: one-way connections (element 7) only in their direction
+nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = vehicle.points, edges = { { 0, 1, 10, {}, 0, {}, 1 }, { 1, 2, 10, {}, 0, {}, 0 } },
+	classes = vehicle.classes, edgeMasks = vehicle.edgeMasks } })
+local s_OneWay = nz:GetVehicleMesh()
+assert(#nz:Reach(s_OneWay, 1, tank) == 3 and nz:Reach(s_OneWay, 3, tank)[1] == nil and nz:Reach(s_OneWay, 1, humvee)[3] == nil, 'one-way')
 -- a mesh without classes: no class bit, every edge open
 nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = vehicle.points, edges = vehicle.edges } })
 assert(nz:VehicleClassBit(nz:GetVehicleMesh(), controllable('Vehicles/T90/T90')) == nil)
@@ -56,4 +61,19 @@ local viaV = nz:Route(km, 1, 3, nil, nil, 1)
 assert(viaV ~= nil and #viaV == 2, 'vehicle: the bypass, got ' .. (viaV and #viaV or 'nil') .. ' points')
 local viaS = nz:Route(km, 1, 3)
 assert(viaS ~= nil and #viaS == 3, 'no class: the short way through the junction')
-print('PASS: per-class edges: tanks through the guardrail, transports not, parts per class, classes from the blueprint, junction kinks take the bypass')
+-- a gap the bake only guessed a way across (element 5 = 1), and a guardrail on the short way: the longer sure way; the guess
+-- when there is no other. The guardrail is no narrow passage: it only breaks at speed
+local function ways(p_Kind, p_Clearance, p_Mask, p_Long)
+	local s_Edges = { { 0, 2, 20, {}, p_Kind, {}, 0, p_Clearance } }
+	if p_Long then s_Edges[2] = { 0, 1, 40, {}, 0, {}, 0, 5 }; s_Edges[3] = { 1, 2, 40, {}, 0, {}, 0, 5 } end
+	nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = { { 0, 0, 0, 5, 0, 0 }, { 10, 0, 40, 5, 0, 0 }, { 20, 0, 0, 5, 0, 0 } },
+		edges = s_Edges, classes = vehicle.classes, edgeMasks = { ['0'] = p_Mask } } })
+	return #nz:Route(nz:GetVehicleMesh(), 1, 3, nil, nil, 4), nz:GetVehicleMesh().Neighbours[1][1]
+end
+assert(ways(1, nil, nil, true) == 3 and ways(1, nil, nil, false) == 2, 'guessed gap: only without another way')
+assert(ways(0, 5, nil, true) == 2, 'sure short way')
+local viaRail, rail = ways(0, 0.6, 6, true)
+assert(viaRail == 3 and rail.Unsure == 1 and rail.Narrow == nil and not rail.Tight, 'through the guardrail only without another way')
+local _, lane = ways(0, 1.6, nil, true)
+assert(lane.Narrow ~= nil, 'a narrow lane stays one')
+print('PASS: per-class edges: tanks through the guardrail, transports not, parts per class, classes from the blueprint, junction kinks take the bypass, guessed gaps and guardrails last')

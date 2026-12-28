@@ -3,6 +3,7 @@
 VehicleAttacking = class('VehicleAttacking')
 
 ---@type Utilities
+local m_Utilities = require('__shared/Utilities')
 ---@type Vehicles
 local m_Vehicles = require("Vehicles")
 
@@ -146,7 +147,42 @@ function VehicleAttacking:UpdateAttackingVehicle(p_DeltaTime, p_Bot)
 	p_Bot._VehicleSecondaryWeaponTimer = math.max(p_Bot._VehicleSecondaryWeaponTimer - p_DeltaTime, 0)
 end
 
+local MATE_BLAST = 7.0    -- metres round the target a shell or an autocannon burst hurts
+local MATE_LANE = 1.5     -- metres beside the line of fire
+local MATE_NEAR = 4.0     -- metres from the vehicle's origin: beside its own hull, under the gun
+local MATE_CHECK = 0.3    -- seconds one answer holds
+
+---Does a soldier of the crew's own team stand on foot next to the target, or in the line of fire? One burst at an enemy in
+---a melee cost seven of the gunner's own men.
+---@param p_Bot Bot
+---@return boolean
+function VehicleAttacking:IsMateInFire(p_Bot)
+	local s_Now = m_Utilities:GetTime()
+	if p_Bot._VehicleMateAt ~= nil and s_Now >= p_Bot._VehicleMateAt and s_Now - p_Bot._VehicleMateAt < MATE_CHECK then return p_Bot._VehicleMate end
+	local s_Vehicle, s_Enemy = p_Bot.m_Player.controlledControllable, p_Bot._ShootPlayer
+	if s_Vehicle == nil or s_Enemy == nil or s_Enemy.soldier == nil then return false end
+	local s_From, s_Target = s_Vehicle.transform.trans, m_Utilities:GetSeatedPosition(s_Enemy)
+	local s_X, s_Y, s_Z = s_Target.x - s_From.x, s_Target.y - s_From.y, s_Target.z - s_From.z
+	local s_Length = math.max(0.01, math.sqrt(s_X * s_X + s_Z * s_Z))
+	p_Bot._VehicleMateAt, p_Bot._VehicleMate = s_Now, false
+	for _, l_Player in pairs(PlayerManager:GetPlayersByTeam(p_Bot.m_Player.teamId)) do
+		if l_Player ~= p_Bot.m_Player and l_Player.soldier ~= nil and l_Player.attachedControllable == nil then
+			local s_Pos = l_Player.soldier.worldTransform.trans
+			local s_Dx, s_Dz = s_Pos.x - s_From.x, s_Pos.z - s_From.z
+			local s_Along = (s_Dx * s_X + s_Dz * s_Z) / s_Length
+			if (s_Dx - s_X) ^ 2 + (s_Dz - s_Z) ^ 2 < MATE_BLAST ^ 2 and math.abs(s_Pos.y - s_Target.y) < 4.0
+				or s_Along > MATE_NEAR and s_Along < s_Length and math.abs(s_Dx * s_Z - s_Dz * s_X) / s_Length < MATE_LANE
+				and math.abs(s_Pos.y - s_From.y - s_Y * s_Along / s_Length) < 2.5 then
+				p_Bot._VehicleMate = true
+				break
+			end
+		end
+	end
+	return p_Bot._VehicleMate
+end
+
 function VehicleAttacking:Fire(p_Bot)
+	if m_Vehicles:IsNotVehicleTerrain(p_Bot.m_ActiveVehicle, VehicleTerrains.Air) and self:IsMateInFire(p_Bot) then return end
 	p_Bot._VehicleShots = (p_Bot._VehicleShots or 0) + 1 -- updates on the trigger, for the log (BotCommands:_AtCensus)
 	p_Bot._SoundTimer = 0.0
 	p_Bot:_SetInput(EntryInputActionEnum.EIAFire, 1)
