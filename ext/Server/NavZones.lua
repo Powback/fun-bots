@@ -33,6 +33,12 @@ local PORTAL_COST = 150.0
 local RAM_COST = 300.0
 -- stuck this often in a guessed gap: closed for vehicles in this round. Many get through at the second try
 local GAP_TRIES = 3
+-- ... and a metre beside the road counts this much more than one on it, where the bake knows the roads (9th value of an
+-- edge: how much of it lies on one): the street is taken unless the way over open ground is a third shorter
+local OFFROAD_COST = 0.5
+-- the bake says that the body of this class does not fit all along the edge (10th value, class bits): only without
+-- another way this many metres longer
+local SQUEEZE_COST = 200.0
 -- the bake measures no more room than this on it: the obstacle itself is in the way
 local RAM_CLEARANCE = 1.0
 local m_NodeCollection = require('NodeCollection')
@@ -451,7 +457,11 @@ local function _ParseMesh(p_Data, p_Vehicle)
 			-- (a plugin's narrow-passage claims); the id is the edge's index in the file
 			local s_Clearance = tonumber(l_Edge[8])
 			local s_Unsure = nil -- so many times stuck here: there is no way through (VehicleCommands:WreckDanger)
+			local s_Squeeze = 0
 			if p_Vehicle then
+				local s_Road = tonumber(l_Edge[9])
+				s_Squeeze = tonumber(l_Edge[10]) or 0
+				if s_Road ~= nil then s_Cost = s_Cost * (1.0 + OFFROAD_COST * (1.0 - math.min(1.0, s_Road))) end
 				if tonumber(l_Edge[5]) == 1 then s_Cost, s_Unsure = s_Cost + PORTAL_COST, GAP_TRIES end
 				if s_Mask ~= nil and s_OneWay == 0 and s_Clearance ~= nil and s_Clearance < RAM_CLEARANCE then
 					-- no narrow passage: at walking pace the obstacle does not break
@@ -464,10 +474,10 @@ local function _ParseMesh(p_Data, p_Vehicle)
 			-- tight (under TIGHT_EDGE): the driver holds the line and slows, without a one-at-a-time claim
 			local s_Tight = (s_Clearance ~= nil and s_Clearance < TIGHT_EDGE) or nil
 			table.insert(s_Mesh.Neighbours[s_A], { To = s_B, Cost = s_Cost, Corners = s_Corners, Jumps = s_Jumps, Penalty = 0.0,
-				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Unsure = s_Unsure })
+				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Unsure = s_Unsure, Squeeze = s_Squeeze ~= 0 and s_Squeeze or nil })
 			table.insert(s_Mesh.Neighbours[s_B],
 				{ To = s_A, Cost = s_Cost, Corners = s_Reversed, Jumps = s_JumpsReversed, Penalty = 0.0,
-					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Unsure = s_Unsure })
+					OneWay = s_OneWay == -1 or nil, Against = s_OneWay == 1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Unsure = s_Unsure, Squeeze = s_Squeeze ~= 0 and s_Squeeze or nil })
 		end
 	end
 
@@ -2017,6 +2027,9 @@ function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit, p_Ed
 					if p_ClassBit ~= nil and p_Zone.TightTurns ~= nil and s_Came[s_Current] ~= nil
 						and p_Zone.TightTurns[s_Came[s_Current] .. '>' .. s_Current .. '>' .. s_To] then
 						s_Cost = s_Cost + TIGHT_TURN_PENALTY
+					end
+					if p_ClassBit ~= nil and l_Edge.Squeeze ~= nil and (l_Edge.Squeeze & p_ClassBit) ~= 0 then
+						s_Cost = s_Cost + SQUEEZE_COST
 					end
 					if p_Danger ~= nil then
 						s_Cost = s_Cost + (p_Danger[s_To] or 0.0)
