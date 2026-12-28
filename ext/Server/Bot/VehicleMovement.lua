@@ -432,6 +432,7 @@ local REMOTE_DRIVE_STALL_SPEED = 0.8 -- m/s: slower than this with the throttle 
 local REMOTE_DRIVE_STALL_TIME = 3.0  -- seconds standing before the vehicle backs up
 local REMOTE_DRIVE_REVERSE_MAX = 4.0 -- seconds of backing up at most per attempt
 local REMOTE_DRIVE_REVERSE_DONE_DOT = 0.87 -- the aim is this far ahead (30 degrees): stop backing up
+local REMOTE_DRIVE_STRAIGHT_DOT = 0.87 -- the aim is within 30 degrees of the nose: round the bend
 local REMOTE_DRIVE_TURN_DOT = 0.35    -- the aim farther off the nose than this (70 degrees) is not reached forward
 local REMOTE_DRIVE_REVERSE_TRY = 1.5  -- seconds of backing up without moving: something is behind
 local REMOTE_DRIVE_ARMOUR_TRY = 3.5   -- ... of armour: it changes gear first, and at 1.5 s it had not moved yet and gave up
@@ -819,6 +820,8 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	p_Bot._RemoteAim = s_Aim
 	local s_ReverseMax = s_Armour and REMOTE_DRIVE_ARMOUR_MAX or REMOTE_DRIVE_REVERSE_MAX
 	local s_AimDot, s_AimLength = dotTo({ Position = s_Aim })
+	-- still turning: no faster than the bend, else it gains speed half way round and swings out into the wall
+	if s_AimDot < REMOTE_DRIVE_STRAIGHT_DOT then p_Bot._RemoteSpeedCap = math.min(p_Bot._RemoteSpeedCap, REMOTE_DRIVE_NARROW_SPEED) end
 	if p_Bot._RemoteReverseUntil == nil then
 		local s_Turn = s_AimLength > 1.0 and s_AimDot < REMOTE_DRIVE_TURN_DOT and s_Now >= (p_Bot._RemoteForwardUntil or 0.0)
 		-- the aim behind it and an open place: a forward U-turn is quicker, with nothing within 6 m of the nose
