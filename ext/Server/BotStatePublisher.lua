@@ -111,6 +111,9 @@ function BotStatePublisher:OnEngineUpdate(p_DeltaTime)
 			if s_Ok then s_Rows[#s_Rows + 1] = s_Row end
 		end
 	end
+	-- Nothing to say, and above all not while a map loads: an event to other mods waits for each mod's lock, the loading
+	-- thread holds one of them and wants ours, and the server hangs for good (28 December 2026).
+	if #s_Rows == 0 then return end
 	Events:Dispatch('FunBots:BotState', s_Rows)
 end
 

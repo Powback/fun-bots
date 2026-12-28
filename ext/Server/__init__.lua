@@ -930,12 +930,12 @@ function FunBotServer:OnEntityFactoryCreate(p_HookCtx, p_EntityData, p_Transform
 	if s_TypeName == "MissileEntityData" then
 		local s_MissileEntityData = MissileEntityData(p_EntityData)
 		if s_MissileEntityData.lockingController then
+			-- The arguments of a hook are only valid until Call()
+			local s_TimeDelay = s_MissileEntityData.engineTimeToIgnition + s_MissileEntityData.timeToActivateGuidingSystem
+			local s_MaxSpeed = s_MissileEntityData.maxSpeed
 			s_CreatedEntity = p_HookCtx:Call()
 			s_Called = true
 			if s_CreatedEntity then
-				local s_TimeDelay = s_MissileEntityData.engineTimeToIgnition + s_MissileEntityData.timeToActivateGuidingSystem
-				local s_MaxSpeed = s_MissileEntityData.maxSpeed
-
 				m_BotManager:CheckForFlareOrSmoke(s_CreatedEntity, s_MaxSpeed, s_TimeDelay)
 			end
 		end
