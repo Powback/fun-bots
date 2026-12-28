@@ -600,7 +600,7 @@ function BotCommands:RouteVehicle(p_Bot, p_End, p_Park)
 	if (s_First.X - s_Here.x) ^ 2 + (s_First.Z - s_Here.z) ^ 2 > 9.0 then
 		s_Points[1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = Vec3(s_First.X, s_First.Y, s_First.Z) }
 	end
-	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route)) do
+	for _, l_Point in ipairs(m_NavZones:Positions(s_Mesh, s_Route, s_Class)) do
 		s_Points[#s_Points + 1] = { SpeedMode = BotMoveSpeeds.Sprint, Position = l_Point.Position, Narrow = l_Point.Narrow, Tight = l_Point.Tight, Clearance = l_Point.Clearance }
 	end
 	return s_Points, Vec3(s_Last.X, s_Last.Y, s_Last.Z),

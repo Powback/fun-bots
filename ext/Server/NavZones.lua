@@ -408,7 +408,8 @@ local function _ParseMesh(p_Data, p_Vehicle)
 	local s_Masks = type(p_Data.edgeMasks) == 'table' and p_Data.edgeMasks or {}
 	if type(p_Data.classes) == 'table' then s_Mesh.Classes = p_Data.classes end
 	-- kinks at junctions no wheeled vehicle drives (bake rm24+ vehicle.tightTurns: [junction, edge in, edge out,
-	-- bypass], 0-based): the turn in -> junction -> out is penalised for vehicle routes, so they take the bypass
+	-- bypass, class bits], 0-based): the turn in -> junction -> out is penalised for those classes, so they take the
+	-- bypass; without the bits (older bakes) for every class
 	if type(p_Data.tightTurns) == 'table' and #p_Data.tightTurns > 0 then
 		s_Mesh.TightTurns = {}
 		for _, l_Turn in ipairs(p_Data.tightTurns) do
@@ -418,8 +419,10 @@ local function _ParseMesh(p_Data, p_Vehicle)
 				local s_A = (math.floor(s_In[1]) == s_Junction) and math.floor(s_In[2]) or math.floor(s_In[1])
 				local s_B = (math.floor(s_Out[1]) == s_Junction) and math.floor(s_Out[2]) or math.floor(s_Out[1])
 				-- 1-based point indices, both directions of travel
-				s_Mesh.TightTurns[(s_A + 1) .. '>' .. (s_Junction + 1) .. '>' .. (s_B + 1)] = true
-				s_Mesh.TightTurns[(s_B + 1) .. '>' .. (s_Junction + 1) .. '>' .. (s_A + 1)] = true
+				local s_Bits = math.floor(tonumber(l_Turn[5]) or -1)
+				for _, l_Key in ipairs({ (s_A + 1) .. '>' .. (s_Junction + 1) .. '>' .. (s_B + 1), (s_B + 1) .. '>' .. (s_Junction + 1) .. '>' .. (s_A + 1) }) do
+					s_Mesh.TightTurns[l_Key] = (s_Mesh.TightTurns[l_Key] or 0) | s_Bits
+				end
 			end
 		end
 	end
@@ -471,8 +474,8 @@ local function _ParseMesh(p_Data, p_Vehicle)
 			-- keyed by the edge's two points, not its index: rm22 appends transport-only one-way copies of edges, and
 			-- a copy and its original are the same lane
 			local s_Narrow = (s_Clearance ~= nil and s_Clearance < NARROW_EDGE) and (math.min(s_A, s_B) .. ':' .. math.max(s_A, s_B)) or nil
-			-- tight (under TIGHT_EDGE): the driver holds the line and slows, without a one-at-a-time claim
-			local s_Tight = (s_Clearance ~= nil and s_Clearance < TIGHT_EDGE) or nil
+			-- tight (under TIGHT_EDGE, or a vehicle's way through a gap): the driver holds the line and slows, without a one-at-a-time claim
+			local s_Tight = (s_Clearance ~= nil and s_Clearance < TIGHT_EDGE) or (p_Vehicle and tonumber(l_Edge[5]) == 1) or nil
 			table.insert(s_Mesh.Neighbours[s_A], { To = s_B, Cost = s_Cost, Corners = s_Corners, Jumps = s_Jumps, Penalty = 0.0,
 				OneWay = s_OneWay == 1 or nil, Against = s_OneWay == -1 or nil, Mask = s_Mask, Narrow = s_Narrow, Tight = s_Tight, Clearance = s_Clearance, Unsure = s_Unsure, Squeeze = s_Squeeze ~= 0 and s_Squeeze or nil })
 			table.insert(s_Mesh.Neighbours[s_B],
@@ -2025,7 +2028,7 @@ function NavZones:Route(p_Zone, p_From, p_To, p_Seed, p_Danger, p_ClassBit, p_Ed
 					local s_Cost = s_CurrentCost + s_Step + l_Edge.Penalty
 					-- a vehicle route through a junction kink (rm24 tightTurns): the bypass instead
 					if p_ClassBit ~= nil and p_Zone.TightTurns ~= nil and s_Came[s_Current] ~= nil
-						and p_Zone.TightTurns[s_Came[s_Current] .. '>' .. s_Current .. '>' .. s_To] then
+						and ((p_Zone.TightTurns[s_Came[s_Current] .. '>' .. s_Current .. '>' .. s_To] or 0) & p_ClassBit) ~= 0 then
 						s_Cost = s_Cost + TIGHT_TURN_PENALTY
 					end
 					if p_ClassBit ~= nil and l_Edge.Squeeze ~= nil and (l_Edge.Squeeze & p_ClassBit) ~= 0 then
@@ -2072,34 +2075,52 @@ function NavZones:Reach(p_Zone, p_From, p_ClassBit)
 	return s_Reach
 end
 
+---The connection a route takes from p_A to p_B: the cheapest one that is open to the class in that direction. Two points
+---may have several: a way of its own for each class (the bake's edgeMasks), one-way copies.
+---@param p_Zone NavZone
+---@param p_A integer
+---@param p_B integer
+---@param p_ClassBit integer|nil
+---@return table|nil
+function NavZones:_RouteEdge(p_Zone, p_A, p_B, p_ClassBit)
+	local s_Best, s_BestCost, s_Any = nil, math.huge, nil
+	for _, l_Edge in ipairs(p_Zone.Neighbours[p_A]) do
+		if l_Edge.To == p_B then
+			s_Any = s_Any or l_Edge
+			local s_Cost = l_Edge.Cost + l_Edge.Penalty
+				+ ((p_ClassBit ~= nil and l_Edge.Squeeze ~= nil and (l_Edge.Squeeze & p_ClassBit) ~= 0) and SQUEEZE_COST or 0.0)
+			if not l_Edge.Removed and not l_Edge.Against and s_Cost < s_BestCost
+				and (p_ClassBit == nil or l_Edge.Mask == nil or (l_Edge.Mask & p_ClassBit) ~= 0) then
+				s_Best, s_BestCost = l_Edge, s_Cost
+			end
+		end
+	end
+	return s_Best or s_Any
+end
+
 ---The positions to walk along a route: the corners of each connection and the points, without the first point.
 ---@param p_Zone NavZone
 ---@param p_Route integer[]
+---@param p_ClassBit? integer the vehicle class the route is for (as in Route)
 ---@return { Position: Vec3, Flags: integer }[]
-function NavZones:Positions(p_Zone, p_Route)
+function NavZones:Positions(p_Zone, p_Route, p_ClassBit)
 	local s_Result = {}
 	for l_Index = 2, #p_Route do
-		local s_From = p_Route[l_Index - 1]
 		local s_To = p_Route[l_Index]
-		local s_Neighbours = p_Zone.Neighbours[s_From]
+		local s_Edge = self:_RouteEdge(p_Zone, p_Route[l_Index - 1], s_To, p_ClassBit)
 		local s_Narrow, s_Tight, s_Clearance = nil, nil, nil
-		for l_Edge = 1, #s_Neighbours do
-			if s_Neighbours[l_Edge].To == s_To then
-				local s_Corners = s_Neighbours[l_Edge].Corners
-				local s_Jumps = s_Neighbours[l_Edge].Jumps
-				s_Narrow = s_Neighbours[l_Edge].Narrow
-				s_Tight = s_Neighbours[l_Edge].Tight
-				s_Clearance = s_Neighbours[l_Edge].Clearance
-				for l_Corner = 1, #s_Corners do
-					s_Result[#s_Result + 1] = {
-						Position = s_Corners[l_Corner],
-						Flags = (s_Jumps ~= nil and s_Jumps[l_Corner]) and NavZoneFlags.Jump or 0,
-						Narrow = s_Narrow,
-						Tight = s_Tight,
-						Clearance = s_Clearance,
-					}
-				end
-				break
+		if s_Edge ~= nil then
+			-- little room for this class: it holds the line and slows
+			local s_Squeezed = p_ClassBit ~= nil and s_Edge.Squeeze ~= nil and (s_Edge.Squeeze & p_ClassBit) ~= 0
+			s_Narrow, s_Tight, s_Clearance = s_Edge.Narrow, s_Edge.Tight or s_Squeezed or nil, s_Edge.Clearance
+			for l_Corner = 1, #s_Edge.Corners do
+				s_Result[#s_Result + 1] = {
+					Position = s_Edge.Corners[l_Corner],
+					Flags = (s_Edge.Jumps ~= nil and s_Edge.Jumps[l_Corner]) and NavZoneFlags.Jump or 0,
+					Narrow = s_Narrow,
+					Tight = s_Tight,
+					Clearance = s_Clearance,
+				}
 			end
 		end
 		local s_Point = p_Zone.Points[s_To]

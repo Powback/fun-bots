@@ -61,6 +61,13 @@ local viaV = nz:Route(km, 1, 3, nil, nil, 1)
 assert(viaV ~= nil and #viaV == 2, 'vehicle: the bypass, got ' .. (viaV and #viaV or 'nil') .. ' points')
 local viaS = nz:Route(km, 1, 3)
 assert(viaS ~= nil and #viaS == 3, 'no class: the short way through the junction')
+-- with class bits (5th value) only for those: a tank turns on the spot
+nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = {
+	points = { { 0, 0, 0, 5, 0, 0 }, { 10, 0, 0, 5, 0, 0 }, { 10, 0, 10, 5, 0, 0 } },
+	edges = { { 0, 1, 10, {}, 0, {}, 0 }, { 1, 2, 10, {}, 0, {}, 0 }, { 0, 2, 30, {}, 0, {}, 0 } },
+	classes = { { bit = 1, name = 'transport', vehicles = { 'humvee' } }, { bit = 4, name = 'tank', vehicles = { 't90' } } },
+	tightTurns = { { 1, 0, 1, 1, 1 } } } })
+assert(#nz:Route(nz:GetVehicleMesh(), 1, 3, nil, nil, 1) == 2 and #nz:Route(nz:GetVehicleMesh(), 1, 3, nil, nil, 4) == 3, 'only the car goes round')
 -- a gap the bake only guessed a way across (element 5 = 1), and a guardrail on the short way: the longer sure way; the guess
 -- when there is no other. The guardrail is no narrow passage: it only breaks at speed
 local function ways(p_Kind, p_Clearance, p_Mask, p_Long)
