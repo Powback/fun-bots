@@ -1058,6 +1058,7 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 	-- holds a repair tool, or nothing.
 	p_Bot.m_PrimaryGadget, p_Bot.m_SecondaryGadget = nil, nil
 	p_Bot.m_PrimaryGadgetSlot, p_Bot.m_SecondaryGadgetSlot = nil, nil
+	p_Bot.m_Pistol, p_Bot.m_PistolSlot = nil, nil
 	for l_Slot = 1, 8 do
 		local s_Ok, s_Weapon = pcall(function()
 			local s_Raw = s_Soldier.weaponsComponent.weapons[l_Slot]
@@ -1083,6 +1084,7 @@ function BotSpawner:ReadWeaponsFromSoldier(p_Bot)
 					p_Bot.m_Grenade = s_Entry
 				elseif s_Type == WeaponTypes.Pistol then
 					p_Bot.m_Pistol = s_Entry
+					p_Bot.m_PistolSlot = l_Slot - 1
 				elseif l_Slot == 1 then
 					p_Bot.m_Primary = s_Entry
 				end

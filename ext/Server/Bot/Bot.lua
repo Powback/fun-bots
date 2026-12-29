@@ -107,6 +107,9 @@ function Bot:__init(p_Player)
 	self.m_Primary = nil
 	---@type Weapon|nil
 	self.m_Pistol = nil
+	---the slot it sits in if another mod gave the kit
+	---@type integer|nil
+	self.m_PistolSlot = nil
 	---@type Weapon|nil
 	self.m_PrimaryGadget = nil
 	---@type Weapon|nil
