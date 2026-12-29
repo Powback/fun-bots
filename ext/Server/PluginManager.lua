@@ -18,7 +18,7 @@ PluginManager = class('PluginManager')
 --      FunBots:BotCommand         (playerId, id)              a bot took command id (0: it is free again)
 --      FunBots:SpawnRequested     (playerId, teamId, squadId) spawn this bot's soldier (while SpawnExternally holds)
 --      FunBots:BotLoadout         (playerId, summary)         the weapons read back from that soldier
---      FunBots:BotDebug           (rows)                      BotDebugPublisher, while DebugMode is on
+--      FunBots:BotDebug           (json)                      BotDebugPublisher, while DebugMode is on
 --      FunBots:BotState           (rows)                      BotStatePublisher, while BotStateMode is on: per bot
 --                                                             its state, how it moves (follow/command/path/vehicle),
 --                                                             whom it follows, way-points left, speed mode, speed,

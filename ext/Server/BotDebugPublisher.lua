@@ -6,7 +6,9 @@
 --   mod -> fun-bots   Events:Dispatch('FunBots:DebugMode', routes, targets)
 --                       routes  = true: publish every bot's route
 --                       targets = true: publish who each bot is shooting at / tracking
---   fun-bots -> mod   Events:Dispatch('FunBots:BotDebug', rows)        2 Hz while anything is on
+--   fun-bots -> mod   Events:Dispatch('FunBots:BotDebug', text)        2 Hz while anything is on
+--                       text = json.encode(rows): one text is much cheaper for the server than a table for each bot
+--                       Without routes, only bots which shoot or track somebody are in it.
 --                       rows = { { p = playerId, s = shootPlayerId|0, c = commandTag|'',   -- 'cmd<id>' (BotCommands)
 --                                  t = { x, y, z }|nil,              -- _TargetPoint.Position
 --                                  w = { x1, y1, z1, x2, ... } }, ... } -- _FollowWayPoints[1..40]
@@ -36,7 +38,8 @@ function BotDebugPublisher:OnMode(p_Routes, p_Targets)
 	self.m_Age = 0.0
 end
 
-local function _R(p_N) return math.floor(p_N * 10 + 0.5) / 10 end -- 10 cm is plenty for a line on a map
+-- 10 cm is plenty for a line on a map. JSON has no NaN and no infinity.
+local function _R(p_N) return (p_N ~= p_N or math.abs(p_N) == math.huge) and 0 or math.floor(p_N * 10 + 0.5) / 10 end
 
 function BotDebugPublisher:OnEngineUpdate(p_DeltaTime)
 	if not (self.m_Routes or self.m_Targets) then return end
@@ -46,10 +49,11 @@ function BotDebugPublisher:OnEngineUpdate(p_DeltaTime)
 	if self.m_Timer < INTERVAL then return end
 	self.m_Timer = 0.0
 
-	local s_Rows = {}
+	local s_Rows, s_Alive = {}, false
 	for _, l_Bot in ipairs(m_BotManager:GetBots()) do
 		local s_Player = l_Bot.m_Player
 		if s_Player ~= nil and s_Player.soldier ~= nil then
+			s_Alive = true
 			local s_Row = { p = s_Player.id, s = 0, c = '' }
 			if self.m_Targets and l_Bot._ShootPlayer ~= nil and l_Bot._ShootPlayer.id ~= nil then
 				s_Row.s = l_Bot._ShootPlayer.id
@@ -73,13 +77,13 @@ function BotDebugPublisher:OnEngineUpdate(p_DeltaTime)
 					s_Row.w = s_Flat
 				end
 			end
-			s_Rows[#s_Rows + 1] = s_Row
+			if self.m_Routes or s_Row.s ~= 0 then s_Rows[#s_Rows + 1] = s_Row end
 		end
 	end
 	-- Nothing to say, and above all not while a map loads: an event to other mods waits for each mod's lock, the loading
 	-- thread holds one of them and wants ours, and the server hangs for good (28 December 2026).
-	if #s_Rows == 0 then return end
-	Events:Dispatch('FunBots:BotDebug', s_Rows)
+	if not s_Alive then return end
+	Events:Dispatch('FunBots:BotDebug', #s_Rows == 0 and '[]' or json.encode(s_Rows))
 end
 
 return BotDebugPublisher()
