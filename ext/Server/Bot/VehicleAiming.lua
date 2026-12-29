@@ -171,6 +171,9 @@ function VehicleAiming:UpdateAimingVehicle(p_Bot, p_AdvancedAlgorithm, p_DeltaTi
 	else
 		s_Velocity = PhysicsEntity(s_ShootPlayer.controlledControllable).velocity
 	end
+	if not m_Utilities:IsFinite(s_Velocity.x + s_Velocity.y + s_Velocity.z) then
+		s_Velocity = Vec3.zero
+	end
 	local s_MoveX, s_MoveY, s_MoveZ = s_Velocity.x, s_Velocity.y, s_Velocity.z
 
 	-- Jets, turning targets: the lead includes their acceleration, with a straight lead the shots passed behind them.
@@ -182,7 +185,14 @@ function VehicleAiming:UpdateAimingVehicle(p_Bot, p_AdvancedAlgorithm, p_DeltaTi
 	local s_DiffX = s_TargetX - s_BotX
 	local s_DiffY = s_TargetY - s_BotY
 	local s_DiffZ = s_TargetZ - s_BotZ
-	p_Bot._DistanceToPlayer = math.sqrt(s_DiffX * s_DiffX + s_DiffY * s_DiffY + s_DiffZ * s_DiffZ)
+	local s_DistanceToPlayer = math.sqrt(s_DiffX * s_DiffX + s_DiffY * s_DiffY + s_DiffZ * s_DiffZ)
+
+	-- No usable position (see Utilities:IsFinite): keep the last aim.
+	if not m_Utilities:IsFinite(s_DistanceToPlayer) then
+		p_Bot:ReportBrokenPosition(s_BotX + s_BotY + s_BotZ)
+		return
+	end
+	p_Bot._DistanceToPlayer = s_DistanceToPlayer
 
 	local s_Speed, s_Drop = m_Vehicles:GetSpeedAndDrop(p_Bot.m_ActiveVehicle, s_EntryId,
 		p_Bot._ActiveVehicleWeaponSlot)

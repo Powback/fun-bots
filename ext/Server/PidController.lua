@@ -36,6 +36,12 @@ end
 --- the motion of the controlled object itself. For values that wrap (like yaw) create the controller with p_IsAngle.
 ---@return number
 function PidController:Update(p_Error, p_DeltaTime, p_Measurement)
+	-- NaN or infinite: no output, and no history. One such error would stay in the integral for good.
+	if p_Error - p_Error ~= 0 or (p_Measurement ~= nil and p_Measurement - p_Measurement ~= 0) then
+		self:Reset()
+		return 0
+	end
+
 	local s_Derivative = 0
 	if p_DeltaTime > 0 then
 		if p_Measurement ~= nil then

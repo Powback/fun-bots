@@ -353,6 +353,14 @@ function Utilities:NormalizeAngleRad(p_Angle)
 	return p_Angle
 end
 
+---False for NaN and infinite numbers. A vehicle was seen to report a position like that around the time it was destroyed.
+---Such a number must never go back into the game: a NaN aim crashes the server when it picks the animation of the bot.
+---@param p_Number number
+---@return boolean
+function Utilities:IsFinite(p_Number)
+	return p_Number - p_Number == 0
+end
+
 ---Angular speed (rad/s) of a target moving across the view: velocity perpendicular to the line of sight / distance.
 ---Works on plain numbers, Vec3 math allocates.
 ---@param p_DiffX number target - viewer

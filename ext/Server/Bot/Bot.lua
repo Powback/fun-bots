@@ -823,6 +823,9 @@ function Bot:_UpdateInputs(p_DeltaTime)
 			s_ActiveInput.value = 0
 			s_ActiveInput.reset = false
 		elseif s_ActiveInput.value ~= 0 then
+			if s_ActiveInput.value - s_ActiveInput.value ~= 0 then -- NaN or infinite, see Utilities:IsFinite.
+				s_ActiveInput.value = 0
+			end
 			s_Input:SetLevel(i, s_ActiveInput.value)
 			s_ActiveInput.reset = true
 		end

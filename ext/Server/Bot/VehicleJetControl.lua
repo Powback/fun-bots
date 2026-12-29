@@ -302,7 +302,7 @@ function VehicleJetControl:UpdateYawJet(p_Bot, p_Attacking, p_DeltaTime)
 	if p_Attacking then
 		-- Roll into the turn. The lead-point moves all the time (both jets fly fast), with P only the nose lagged behind
 		-- it and swung across it. The I-part removes the lag, the D-part damps. The rudder does the fine corrections.
-		s_Input:SetLevel(EntryInputActionEnum.EIARoll, -3 * s_DeltaYaw)
+		s_Input:SetLevel(EntryInputActionEnum.EIARoll, m_Utilities:IsFinite(s_DeltaYaw) and -3 * s_DeltaYaw or 0.0)
 		s_Input:SetLevel(EntryInputActionEnum.EIAPitch, p_Bot._Pid_Jet_Pitch:Update(s_DeltaPitch, p_DeltaTime))
 		s_Input:SetLevel(EntryInputActionEnum.EIAYaw, p_Bot._Pid_Jet_Yaw:Update(-s_DeltaYaw, p_DeltaTime))
 	else

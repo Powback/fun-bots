@@ -9,6 +9,8 @@
 
 ---@type Utilities
 local m_Utilities = require('__shared/Utilities')
+---@type Logger
+local m_Logger = Logger('Bot', Debug.Server.BOT)
 
 local TWO_PI = 2 * math.pi
 
@@ -50,6 +52,37 @@ end
 function Bot:GetAimErrorScale(p_AimError)
 	-- suppression (Suppression.lua): a bot under fire aims worse, up to three times the error when fully suppressed
 	return p_AimError / Registry.BOT.AIM_ERROR_REFERENCE * (1.0 + 2.0 * (self.m_Suppression or 0.0))
+end
+
+---Points the bot where it aims while it sits in a vehicle. Never hands NaN to the game (see Utilities:IsFinite):
+---without a usable aim the bot keeps looking where it looks.
+function Bot:ApplyVehicleYaw()
+	local s_Input = self.m_Input
+
+	if not m_Utilities:IsFinite(self._TargetPitch) then
+		self._TargetPitch = 0.0
+	end
+	if not m_Utilities:IsFinite(self._TargetYaw) then
+		local s_CurrentYaw = s_Input.authoritativeAimingYaw
+		self._TargetYaw = m_Utilities:IsFinite(s_CurrentYaw) and s_CurrentYaw or 0.0
+	end
+
+	s_Input.authoritativeAimingYaw = self._TargetYaw
+end
+
+---One log line per vehicle and side: the bot itself or its target has no usable position.
+---@param p_OwnPosition number sum of the coordinates of the bot
+function Bot:ReportBrokenPosition(p_OwnPosition)
+	local s_Own = p_OwnPosition - p_OwnPosition ~= 0
+	local s_Player = s_Own and self.m_Player or self._ShootPlayer
+	local s_Vehicle = s_Player ~= nil and s_Player.controlledControllable or nil
+	local s_Key = (s_Own and 'own ' or 'target ') .. tostring(s_Vehicle ~= nil and s_Vehicle.instanceId or 'soldier')
+
+	if self._BrokenPosition ~= s_Key then
+		self._BrokenPosition = s_Key
+		m_Logger:Warning('no usable position: ' .. self.m_Player.name .. ', ' .. s_Key .. ', in ' ..
+			tostring(self.m_ActiveVehicle ~= nil and self.m_ActiveVehicle.Name or 'no vehicle'))
+	end
 end
 
 ---Movement of the target, as the bot perceives it. It follows the real movement with a delay, so the bot notices
