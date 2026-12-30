@@ -2030,7 +2030,7 @@ function GameDirector:OnVehicleEnter(p_Entity, p_Player)
 		if p_Player.controlledEntryId ~= 0 and p_Player.controlledControllable then
 			local s_Driver = p_Player.controlledControllable:GetPlayerInEntry(0)
 			if s_Driver ~= nil then
-				Events:Dispatch("Bot:AbortWait", s_Driver.id)
+				Events:DispatchLocal("Bot:AbortWait", s_Driver.id)
 			end
 		end
 

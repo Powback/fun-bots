@@ -375,7 +375,7 @@ function Bot:_EnterVehicleEntity(p_Entity, p_PlayerIsDriver)
 					local s_Driver = p_Entity:GetPlayerInEntry(0)
 
 					if s_Driver ~= nil then
-						Events:Dispatch('Bot:AbortWait', s_Driver.id)
+						Events:DispatchLocal('Bot:AbortWait', s_Driver.id)
 						g_GameDirector:_SetVehicleObjectiveState(p_Entity.transform.trans:Clone(), false)
 					end
 				end
@@ -392,7 +392,7 @@ function Bot:_EnterVehicleEntity(p_Entity, p_PlayerIsDriver)
 		-- The last one: the driver goes.
 		local s_Driver = p_Entity:GetPlayerInEntry(0)
 		if s_Driver ~= nil and #m_Vehicles:WalkInPassengerSeats(p_Entity, s_VehicleData) == 0 then
-			Events:Dispatch('Bot:AbortWait', s_Driver.id)
+			Events:DispatchLocal('Bot:AbortWait', s_Driver.id)
 			g_GameDirector:_SetVehicleObjectiveState(p_Entity.transform.trans:Clone(), false)
 		end
 		return 0, s_Position

@@ -1320,7 +1320,7 @@ function NodeCollection:ProcessAllDataToLoad()
 		if self._PrintDiagOnInvalidPointindex then
 			m_Logger:Warning('Invalid pointindexes during load detected.')
 		end
-		Events:Dispatch('NodeCollection:FinishedLoading')
+		Events:DispatchLocal('NodeCollection:FinishedLoading')
 	end
 end
 

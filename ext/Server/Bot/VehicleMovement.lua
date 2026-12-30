@@ -159,7 +159,7 @@ function VehicleMovement:UpdateNormalMovementVehicle(p_DeltaTime, p_Bot)
 							local s_ShouldExit = not s_OnlyPassengers or s_IsPassenger
 
 							if s_ShouldExit and s_Player ~= nil then
-								Events:Dispatch('Bot:ExitVehicle', s_Player.id)
+								Events:DispatchLocal('Bot:ExitVehicle', s_Player.id)
 							end
 						end
 					end
