@@ -679,8 +679,21 @@ function BotCommands:_StartPending()
 	end
 end
 
+---False when a coordinate is NaN or infinite. One that is missing is fine here: not every command has a point.
+local function _IsPoint(p_Point)
+	for _, l_Axis in ipairs({ 'x', 'y', 'z' }) do
+		local s_Value = tonumber(p_Point[l_Axis]) or 0
+		if s_Value - s_Value ~= 0 then return false end
+	end
+	return true
+end
+
 function BotCommands:_Start(p_Command)
 	local s_Id = _Id(p_Command.id)
+	-- Before anything else: the bots keep the command they have.
+	if not _IsPoint(p_Command) or (type(p_Command.cover) == 'table' and not _IsPoint(p_Command.cover)) then
+		return _Status(s_Id, 'failed', 'the position is not a number')
+	end
 	local s_Bots, s_Total = _BotsFor(p_Command)
 	if #s_Bots == 0 then
 		local s_Why = 'all of its bots are dead'
