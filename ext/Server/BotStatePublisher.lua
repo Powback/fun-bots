@@ -9,7 +9,7 @@
 --                       Renew it at least every TIMEOUT s while you want samples (a fun-bots restart or a lost
 --                       event turns the stream back on, a mod that went away turns it off). With several mods
 --                       asking, the shortest interval wins.
---   fun-bots -> mod   Events:Dispatch('FunBots:BotState', rows)
+--   fun-bots -> mod   Events:Dispatch('FunBots:BotState', text)   text = json.encode(rows), see BotDebugPublisher
 --                       rows = { { p   = playerId,
 --                                  st  = state name: 'Moving' | 'Attacking' | 'Idle' | 'InVehicleMoving' | ...
 --                                  mv  = how it moves: 'follow' (a player's trail) | 'command' (a FunBots:Command
@@ -52,7 +52,8 @@ function BotStatePublisher:OnMode(p_Seconds)
 	self.m_Age = 0.0
 end
 
-local function _R(p_N) return math.floor(p_N * 10 + 0.5) / 10 end
+-- JSON has no NaN and no infinity
+local function _R(p_N) return (p_N ~= p_N or math.abs(p_N) == math.huge) and 0 or math.floor(p_N * 10 + 0.5) / 10 end
 
 function BotStatePublisher:_StateName(p_State)
 	if self.m_StateNames == nil then
@@ -114,7 +115,7 @@ function BotStatePublisher:OnEngineUpdate(p_DeltaTime)
 	-- Nothing to say, and above all not while a map loads: an event to other mods waits for each mod's lock, the loading
 	-- thread holds one of them and wants ours, and the server hangs for good (28 December 2026).
 	if #s_Rows == 0 then return end
-	Events:Dispatch('FunBots:BotState', s_Rows)
+	Events:Dispatch('FunBots:BotState', json.encode(s_Rows))
 end
 
 return BotStatePublisher()
