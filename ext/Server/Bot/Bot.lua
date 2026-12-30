@@ -513,6 +513,12 @@ function Bot:_CheckForVehicleActions(p_DeltaTime, p_AttackActive)
 
 	self:_CheckShouldExitVehicleIfPassenger(s_VehicleEntity, s_OnVehicle)
 
+	-- In a vehicle the bot knows nothing about (seen after a map change, the way there isn't known): no seat to look for.
+	-- An error here would also skip the update of all bots after this one in the batch.
+	if self.m_ActiveVehicle == nil then
+		return
+	end
+
 	if m_Vehicles:IsVehicleType(self.m_ActiveVehicle, VehicleTypes.MobileArtillery)
 		or m_Vehicles:IsVehicleType(self.m_ActiveVehicle, VehicleTypes.LightAA)
 	then
