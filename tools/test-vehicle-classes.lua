@@ -61,6 +61,13 @@ local viaV = nz:Route(km, 1, 3, nil, nil, 1)
 assert(viaV ~= nil and #viaV == 2, 'vehicle: the bypass, got ' .. (viaV and #viaV or 'nil') .. ' points')
 local viaS = nz:Route(km, 1, 3)
 assert(viaS ~= nil and #viaS == 3, 'no class: the short way through the junction')
+-- with class bits (5th value) only for those: a tank turns on the spot
+nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = {
+	points = { { 0, 0, 0, 5, 0, 0 }, { 10, 0, 0, 5, 0, 0 }, { 10, 0, 10, 5, 0, 0 } },
+	edges = { { 0, 1, 10, {}, 0, {}, 0 }, { 1, 2, 10, {}, 0, {}, 0 }, { 0, 2, 30, {}, 0, {}, 0 } },
+	classes = { { bit = 1, name = 'transport', vehicles = { 'humvee' } }, { bit = 4, name = 'tank', vehicles = { 't90' } } },
+	tightTurns = { { 1, 0, 1, 1, 1 } } } })
+assert(#nz:Route(nz:GetVehicleMesh(), 1, 3, nil, nil, 1) == 2 and #nz:Route(nz:GetVehicleMesh(), 1, 3, nil, nil, 4) == 3, 'only the car goes round')
 -- a gap the bake only guessed a way across (element 5 = 1), and a guardrail on the short way: the longer sure way; the guess
 -- when there is no other. The guardrail is no narrow passage: it only breaks at speed
 local function ways(p_Kind, p_Clearance, p_Mask, p_Long)
@@ -76,4 +83,22 @@ local viaRail, rail = ways(0, 0.6, 6, true)
 assert(viaRail == 3 and rail.Unsure == 1 and rail.Narrow == nil and not rail.Tight, 'through the guardrail only without another way')
 local _, lane = ways(0, 1.6, nil, true)
 assert(lane.Narrow ~= nil, 'a narrow lane stays one')
+-- roads (9th value: how much of the edge lies on one): the street 0 - 2 - 1 beats the shorter way 0 - 1 over open ground
+-- until it is half as long again; a mesh whose edges do not say it is as before
+local function byRoad(p_Street, p_Known)
+	local function e(a, b, l, r) return { a, b, l, {}, 0, {}, 0, 5.0, p_Known and r or nil } end
+	nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = { { 0, 0, 0, 5, 0, 0 }, { 100, 0, 0, 5, 0, 0 }, { 50, 0, 40, 5, 0, 0 } },
+		edges = { e(0, 1, 100, 0.0), e(0, 2, p_Street / 2, 1.0), e(2, 1, p_Street / 2, 1.0) } } })
+	return #nz:Route(nz:GetVehicleMesh(), 1, 2)
+end
+assert(byRoad(140, true) == 3 and byRoad(160, true) == 2 and byRoad(140, false) == 2, 'the street unless the detour is long')
+-- a gap too tight for the tank's body (10th value, class bits): the tank goes round, the transport through, and the tank
+-- through it too when there is no other way
+local function bySize(p_Class, p_Round)
+	local function e(a, b, l, tight) return { a, b, l, {}, 0, {}, 0, 5.0, 1.0, tight } end
+	nz:_Build({ points = {}, edges = {}, zones = {}, vehicle = { points = { { 0, 0, 0, 5, 0, 0 }, { 100, 0, 0, 5, 0, 0 }, { 50, 0, 40, 5, 0, 0 } },
+		edges = p_Round and { e(0, 1, 100, 4), e(0, 2, 70, 0), e(2, 1, 70, 0) } or { e(0, 1, 100, 4) } } })
+	return #nz:Route(nz:GetVehicleMesh(), 1, 2, nil, nil, p_Class)
+end
+assert(bySize(4, true) == 3 and bySize(1, true) == 2 and bySize(4, false) == 2, 'a tank does not squeeze through while there is another way')
 print('PASS: per-class edges: tanks through the guardrail, transports not, parts per class, classes from the blueprint, junction kinks take the bypass, guessed gaps and guardrails last')

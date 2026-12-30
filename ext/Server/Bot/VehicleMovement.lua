@@ -416,6 +416,8 @@ local REMOTE_DRIVE_TRAFFIC_SIDE = 3.0   -- ...and this near our line is traffic
 local REMOTE_DRIVE_FOLLOW_GAP = 7.0     -- metres: closer behind a vehicle than this, stop
 local REMOTE_DRIVE_PASS_SPEED = 4.0     -- m/s past oncoming or crossing traffic
 local REMOTE_DRIVE_DECEL = 4.0       -- m/s^2 assumed braking, for when to start braking before a corner
+local REMOTE_DRIVE_CORNER_ROOM = 5.0  -- metres: a bend with less room beside the line is taken slower...
+local REMOTE_DRIVE_CORNER_SLOWER = 0.6 -- ...by this
 local REMOTE_DRIVE_BEND = 9.0         -- metres of the line whose turns together are one bend
 local REMOTE_DRIVE_REACHED_NARROW = 1.5 -- on a narrow edge: reached only this close (and never skipped)
 -- Points looked ahead for one that is reached already.
@@ -432,6 +434,8 @@ local REMOTE_DRIVE_STALL_SPEED = 0.8 -- m/s: slower than this with the throttle 
 local REMOTE_DRIVE_STALL_TIME = 3.0  -- seconds standing before the vehicle backs up
 local REMOTE_DRIVE_REVERSE_MAX = 4.0 -- seconds of backing up at most per attempt
 local REMOTE_DRIVE_REVERSE_DONE_DOT = 0.87 -- the aim is this far ahead (30 degrees): stop backing up
+local REMOTE_DRIVE_STRAIGHT_DOT = 0.87 -- the aim is within 30 degrees of the nose: round the bend
+local REMOTE_DRIVE_REVERSE_MIN = 3.0 -- metres backed up at least when it stood against something
 local REMOTE_DRIVE_TURN_DOT = 0.35    -- the aim farther off the nose than this (70 degrees) is not reached forward
 local REMOTE_DRIVE_REVERSE_TRY = 1.5  -- seconds of backing up without moving: something is behind
 local REMOTE_DRIVE_ARMOUR_TRY = 3.5   -- ... of armour: it changes gear first, and at 1.5 s it had not moved yet and gave up
@@ -606,12 +610,13 @@ end
 ---point only, a Humvee came down a hill into one at 14 m/s and slid into the river. Downhill the brakes do less.
 local function _BendSpeed(p_Points, p_Here, p_Speed)
 	local s_Reach = p_Speed * p_Speed / REMOTE_DRIVE_DECEL + 6.0
-	local s_X, s_Y, s_Z, s_Way = { p_Here.x }, { p_Here.y }, { p_Here.z }, { 0.0 }
+	local s_X, s_Y, s_Z, s_Way, s_Rooms = { p_Here.x }, { p_Here.y }, { p_Here.z }, { 0.0 }, { 99.0 }
 	for l_Index = 1, #p_Points do
 		local s_Position, s_N = p_Points[l_Index].Position, #s_X
 		local s_Step = math.sqrt((s_Position.x - s_X[s_N]) ^ 2 + (s_Position.z - s_Z[s_N]) ^ 2)
 		if s_Step > 0.5 then
 			s_X[s_N + 1], s_Y[s_N + 1], s_Z[s_N + 1], s_Way[s_N + 1] = s_Position.x, s_Position.y, s_Position.z, s_Way[s_N] + s_Step
+			s_Rooms[s_N + 1] = p_Points[l_Index].Clearance or 99.0
 			if s_Way[s_N + 1] > s_Reach + REMOTE_DRIVE_BEND then break end
 		end
 	end
@@ -628,6 +633,8 @@ local function _BendSpeed(p_Points, p_Here, p_Speed)
 		local s_Turn = math.deg(math.acos(math.max(-1.0, s_Cos)))
 		local s_Corner = (s_Turn > 100 and 4.0) or (s_Turn > 60 and 6.0) or (s_Turn > 30 and 9.0) or nil
 		if s_Corner ~= nil then
+			-- it swings out by the square of its speed: slower where there is no room for that
+			if math.min(s_Rooms[l_From], s_Rooms[l_From + 1] or 99.0) < REMOTE_DRIVE_CORNER_ROOM then s_Corner = s_Corner * REMOTE_DRIVE_CORNER_SLOWER end
 			local s_Distance = math.max(0.0, s_Way[l_From] - 4.0)
 			local s_Down = math.max(0.0, (s_Y[1] - s_Y[l_From]) / math.max(1.0, s_Way[l_From]))
 			local s_Decel = math.max(1.0, REMOTE_DRIVE_DECEL - 9.8 * s_Down)
@@ -819,6 +826,8 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 	p_Bot._RemoteAim = s_Aim
 	local s_ReverseMax = s_Armour and REMOTE_DRIVE_ARMOUR_MAX or REMOTE_DRIVE_REVERSE_MAX
 	local s_AimDot, s_AimLength = dotTo({ Position = s_Aim })
+	-- still turning: no faster than the bend, else it gains speed half way round and swings out into the wall
+	if s_AimDot < REMOTE_DRIVE_STRAIGHT_DOT then p_Bot._RemoteSpeedCap = math.min(p_Bot._RemoteSpeedCap, REMOTE_DRIVE_NARROW_SPEED) end
 	if p_Bot._RemoteReverseUntil == nil then
 		local s_Turn = s_AimLength > 1.0 and s_AimDot < REMOTE_DRIVE_TURN_DOT and s_Now >= (p_Bot._RemoteForwardUntil or 0.0)
 		-- the aim behind it and an open place: a forward U-turn is quicker, with nothing within 6 m of the nose
@@ -840,7 +849,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 			p_Bot._RemoteSpeedCap = 0.0 -- first stop
 		elseif s_Turn then
 			p_Bot._RemoteReverseUntil = s_Now + s_ReverseMax
-			p_Bot._RemoteReverseSteer = true
+			p_Bot._RemoteReverseSteer, p_Bot._RemoteAgainst = true, nil
 			p_Bot._RemoteReverseTurn = -(p_Bot._RemoteReverseTurn or -1)
 			p_Bot._RemoteStallSince = nil
 		elseif s_Speed < REMOTE_DRIVE_STALL_SPEED and s_Cap > 0.0 then
@@ -849,6 +858,7 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 			if s_Now - p_Bot._RemoteStallSince > REMOTE_DRIVE_STALL_TIME then
 				p_Bot._RemoteReverseUntil = s_Now + s_ReverseMax
 				p_Bot._RemoteReverseSteer = s_AimDot < REMOTE_DRIVE_REVERSE_DONE_DOT
+				p_Bot._RemoteAgainst = { x = s_Here.x, z = s_Here.z }
 				p_Bot._RemoteReverseTurn = -(p_Bot._RemoteReverseTurn or -1)
 				p_Bot._RemoteStallSince = nil
 				p_Bot._RemoteReversals = (p_Bot._RemoteReversals or 0) + 1
@@ -872,7 +882,10 @@ function VehicleMovement:_UpdateRemoteDrive(p_Bot)
 		end
 		local s_Since = s_Now - (p_Bot._RemoteReverseUntil - s_ReverseMax)
 		-- the nose has come round (a full reverse would overshoot), or something behind: forward again for a moment
-		local s_Done = p_Bot._RemoteReverseSteer and s_AimDot > REMOTE_DRIVE_REVERSE_DONE_DOT
+		-- (off what it stood against first: a tank turned its nose, drove on half a metre and stood against it again)
+		local s_Off = p_Bot._RemoteAgainst
+		local s_Clear = s_Off == nil or (s_Here.x - s_Off.x) ^ 2 + (s_Here.z - s_Off.z) ^ 2 > REMOTE_DRIVE_REVERSE_MIN ^ 2
+		local s_Done = p_Bot._RemoteReverseSteer and s_AimDot > REMOTE_DRIVE_REVERSE_DONE_DOT and s_Clear
 		local s_Against = s_Since > (s_Armour and REMOTE_DRIVE_ARMOUR_TRY or REMOTE_DRIVE_REVERSE_TRY) and s_Speed < 0.3
 		if s_Now < p_Bot._RemoteReverseUntil and not s_Done and not s_Against then
 			p_Bot.m_ActiveSpeedValue = BotMoveSpeeds.Backwards
