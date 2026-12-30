@@ -134,13 +134,23 @@ local function _DefaultAimingAction(p_Bot, p_BotSoldier, p_DeltaTime)
 		s_Velocity = s_ShootPlayer.controlledControllable.velocity
 	end
 	local s_VelX, s_VelY, s_VelZ = s_Velocity.x, s_Velocity.y, s_Velocity.z
+	if not m_Utilities:IsFinite(s_VelX + s_VelY + s_VelZ) then
+		s_VelX, s_VelY, s_VelZ = 0.0, 0.0, 0.0
+	end
 	local s_MoveX, s_MoveY, s_MoveZ = s_VelX, s_VelY, s_VelZ
 
 	-- Calculate how long the distance is → time to travel.
 	local s_DiffX = s_TargetX - s_BotX
 	local s_DiffY = s_TargetY - s_BotY
 	local s_DiffZ = s_TargetZ - s_BotZ
-	p_Bot._DistanceToPlayer = math.sqrt(s_DiffX * s_DiffX + s_DiffY * s_DiffY + s_DiffZ * s_DiffZ)
+	local s_DistanceToPlayer = math.sqrt(s_DiffX * s_DiffX + s_DiffY * s_DiffY + s_DiffZ * s_DiffZ)
+
+	-- No usable position (see Utilities:IsFinite): keep the last aim.
+	if not m_Utilities:IsFinite(s_DistanceToPlayer) then
+		p_Bot:ReportBrokenPosition(s_BotX + s_BotY + s_BotZ)
+		return
+	end
+	p_Bot._DistanceToPlayer = s_DistanceToPlayer
 
 	-- Aim error only for normal weapons. Not for nades, rockets, missiles, ...
 	local s_UseAimError = s_ActiveWeaponType <= WeaponTypes.Sniper

@@ -44,7 +44,7 @@ local function drive(p_Road, p_Room, p_Heading)
 	local car = { instanceId = 1, transform = {} }
 	PhysicsEntity = function() return { velocity = Vec3(math.cos(h) * v, 0, math.sin(h) * v) } end
 	local bot = { m_Player = { soldier = {}, controlledControllable = car, controlledEntryId = 0, teamId = 1 }, m_Input = input, _RemoteWalk = {}, _FollowWayPoints = points,
-		_VehicleWaitTimer = 0.0, _BrakeTimer = 0.0, m_ActiveSpeedValue = 0, m_ActiveMoveMode = 0, _VehicleMovableId = -1, _TargetPitch = 0, _TargetYaw = 0,
+		_VehicleWaitTimer = 0.0, _BrakeTimer = 0.0, m_ActiveSpeedValue = 0, m_ActiveMoveMode = 0, _VehicleMovableId = -1, _TargetPitch = 0, _TargetYaw = 0, ApplyVehicleYaw = function(self) self.m_Input.authoritativeAimingYaw = self._TargetYaw end,
 		_Pid_Drv_Yaw = PidController(5, 1.5, 0.007, 1.0), _SetInput = function(_, k, value) input[k] = value end }
 	local widest, top, start = 0.0, 0.0, now
 	while #points > 0 do

@@ -180,7 +180,7 @@ function VehicleChopperControl:UpdateYawChopperPilot(p_Bot, p_Attacking, p_Delta
 	local s_AbsDeltaYaw = math.abs(s_DeltaYaw)
 	local s_AbsDeltaPitch = math.abs(s_DeltaPitch)
 
-	s_Input.authoritativeAimingYaw = p_Bot._TargetYaw -- Always set yaw to let the FOV work.
+	p_Bot:ApplyVehicleYaw() -- Always set yaw to let the FOV work.
 
 	local s_TargetRangeForShooting = 0.15
 	if s_AbsDeltaYaw < s_TargetRangeForShooting then

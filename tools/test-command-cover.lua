@@ -54,6 +54,11 @@ points = move('a2', 2, { cover = far })
 assert(points[1].Position.x == 12 and points[1].SpeedMode == BotMoveSpeeds.SlowCrouch, 'a taken spot is left alone: low cover, crouched')
 points, walk = move('a3', 3, {})
 assert(points[1].Position.x == 0 and not walk.Manoeuvre and not walk.MovePinned, 'without options: the point itself')
+-- another mod sends NaN or infinity: refused, the bot goes on with what it had
+for i, l_Extra in ipairs({ { x = 0 / 0 }, { z = math.huge }, { y = 0 / 0 }, { cover = { x = 0 / 0, y = 0, z = 0 } } }) do
+	points, walk = move('n' .. i, 3, l_Extra)
+	assert(statuses['n' .. i][1] == 'failed' and walk.CommandId == 'cmda3' and points[1].Position.x == 0, 'no real position: refused')
+end
 -- covering fire: the bot keeps its movement command and lets go of the target when the time is up
 c:_Start({ id = 'f1', team = 1, targetKind = 'unit', targetId = 1, kind = 'fire', at = 9.0, seconds = 5 })
 assert(statuses.f1[1] == 'done' and bots[1]._ShootPlayer == enemy and bots[1]._RemoteWalk.CommandId == 'cmda1', 'fires, command kept')
