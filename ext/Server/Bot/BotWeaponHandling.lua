@@ -68,8 +68,11 @@ function Bot:UpdateWeaponSelection(p_DeltaTime)
 
 		-- Another mod's kit without a pistol: its pistol slot can hold an ammo bag, and the bot threw one bag after the
 		-- other at the enemy when its rifle was empty. Reload instead.
-		if self._WeaponToUse == BotWeapons.Pistol and self.m_Pistol == nil then
+		-- The same when the server's setting is "pistols only".
+		local s_BotWeapon = Config.BotWeapon
+		if self.m_Pistol == nil and (self._WeaponToUse == BotWeapons.Pistol or s_BotWeapon == BotWeapons.Pistol) then
 			self._WeaponToUse = BotWeapons.Primary
+			s_BotWeapon = s_BotWeapon == BotWeapons.Pistol and BotWeapons.Primary or s_BotWeapon
 			local s_Primary = s_WeaponsComponent.weapons[1]
 			if s_CurrentSlot == WeaponSlot.WeaponSlot_0 and s_Primary and s_Primary.primaryAmmo <= 0 and not self.m_Player.soldier.isReloading then
 				self:_SetInput(EntryInputActionEnum.EIAReload, 1)
@@ -83,16 +86,16 @@ function Bot:UpdateWeaponSelection(p_DeltaTime)
 				self._ShotTimer = 0.0
 			end
 		elseif self._ActiveAction == BotActionFlags.ReviveActive or self._ActiveAction == BotActionFlags.RepairActive or
-			(self._WeaponToUse == BotWeapons.Gadget2 and Config.BotWeapon == BotWeapons.Auto) or
-			Config.BotWeapon == BotWeapons.Gadget2 then
+			(self._WeaponToUse == BotWeapons.Gadget2 and s_BotWeapon == BotWeapons.Auto) or
+			s_BotWeapon == BotWeapons.Gadget2 then
 			local s_WantSlot = self.m_SecondaryGadgetSlot or WeaponSlot.WeaponSlot_5
 			if s_CurrentSlot ~= s_WantSlot then
 				self:_SetInput(EntryInputActionEnum['EIASelectWeapon' .. (s_WantSlot + 1)], 1)
 				self.m_ActiveWeapon = self.m_SecondaryGadget
 				self._ShotTimer = -self:GetFirstShotDelay(self._DistanceToPlayer, false)
 			end
-		elseif (self._WeaponToUse == BotWeapons.Gadget1 and Config.BotWeapon == BotWeapons.Auto) or
-			Config.BotWeapon == BotWeapons.Gadget1 then
+		elseif (self._WeaponToUse == BotWeapons.Gadget1 and s_BotWeapon == BotWeapons.Auto) or
+			s_BotWeapon == BotWeapons.Gadget1 then
 			-- the launcher sits where the kit put it (another mod's kit: e.g. slot 2); fun-bots' own kits: slot 3 or 5
 			if self.m_PrimaryGadgetSlot ~= nil then
 				if s_CurrentSlot ~= self.m_PrimaryGadgetSlot then
@@ -108,15 +111,15 @@ function Bot:UpdateWeaponSelection(p_DeltaTime)
 				self._ShotTimer = -self:GetFirstShotDelay(self._DistanceToPlayer, false)
 			end
 		elseif self._ActiveAction == BotActionFlags.GrenadeActive or
-			(self._WeaponToUse == BotWeapons.Grenade and Config.BotWeapon == BotWeapons.Auto) or
-			Config.BotWeapon == BotWeapons.Grenade then
+			(self._WeaponToUse == BotWeapons.Grenade and s_BotWeapon == BotWeapons.Auto) or
+			s_BotWeapon == BotWeapons.Grenade then
 			if s_CurrentSlot ~= WeaponSlot.WeaponSlot_6 then
 				self:_SetInput(EntryInputActionEnum.EIASelectWeapon6, 1)
 				self.m_ActiveWeapon = self.m_Grenade
 				self._ShotTimer = -self:GetFirstShotDelay(self._DistanceToPlayer, false)
 			end
-		elseif (self._WeaponToUse == BotWeapons.Pistol and Config.BotWeapon == BotWeapons.Auto) or
-			Config.BotWeapon == BotWeapons.Pistol then
+		elseif (self._WeaponToUse == BotWeapons.Pistol and s_BotWeapon == BotWeapons.Auto) or
+			s_BotWeapon == BotWeapons.Pistol then
 			local s_PistolSlot = self.m_PistolSlot or WeaponSlot.WeaponSlot_1
 			if s_CurrentSlot ~= s_PistolSlot then
 				self:_SetInput(EntryInputActionEnum['EIASelectWeapon' .. (s_PistolSlot + 1)], 1)
@@ -130,8 +133,8 @@ function Bot:UpdateWeaponSelection(p_DeltaTime)
 			if s_Pistol and s_Pistol.secondaryAmmo < s_Pistol.primaryAmmo + 1 then
 				s_Pistol.secondaryAmmo = s_Pistol.primaryAmmo + 3
 			end
-		elseif (self._WeaponToUse == BotWeapons.Primary and Config.BotWeapon == BotWeapons.Auto) or
-			Config.BotWeapon == BotWeapons.Primary then
+		elseif (self._WeaponToUse == BotWeapons.Primary and s_BotWeapon == BotWeapons.Auto) or
+			s_BotWeapon == BotWeapons.Primary then
 			if s_CurrentSlot ~= WeaponSlot.WeaponSlot_0 then
 				self:_SetInput(EntryInputActionEnum.EIASelectWeapon1, 1)
 				self._ShotTimer = -0.05

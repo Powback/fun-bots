@@ -31,4 +31,11 @@ assert(inputs(nil, nil, 0, 5, false).EIAReload == nil, 'nor with rounds left')
 assert(inputs(nil, nil, 1, 0, false).EIASelectWeapon1 == 1, 'puts the ammo bag away')
 assert(inputs('pistol', nil, 0, 0, false).EIASelectWeapon2 == 1, 'own kits: the pistol as before')
 assert(inputs('pistol', 3, 0, 0, false).EIASelectWeapon4 == 1, 'a pistol in another slot')
+-- the server setting "pistols only": without a pistol the rifle, not whatever is in the pistol's place
+Config.BotWeapon = BotWeapons.Pistol
+p, bot = inputs(nil, nil, 0, 5, false)
+assert(p.EIASelectWeapon2 == nil and bot.m_ActiveWeapon == 'rifle', 'pistols only, no pistol: keeps the rifle')
+assert(inputs(nil, nil, 1, 5, false).EIASelectWeapon1 == 1, 'and takes it out')
+assert(inputs(nil, nil, 0, 0, false).EIAReload == 1, 'and reloads it')
+assert(inputs('pistol', nil, 0, 5, false).EIASelectWeapon2 == 1, 'pistols only, with a pistol')
 print('PASS: no pistol, no ammo bags')
