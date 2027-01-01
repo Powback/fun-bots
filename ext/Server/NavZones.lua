@@ -683,6 +683,12 @@ end
 -- Queries
 -- =============================================
 
+---The connected parts of a mesh made outside of here (NavRoutes:WalkMesh).
+---@param p_Mesh NavZone
+function NavZones:ComputeParts(p_Mesh)
+	_ComputeParts(p_Mesh)
+end
+
 ---@param p_Name string the objective
 ---@return NavZone|nil
 function NavZones:GetZone(p_Name)
