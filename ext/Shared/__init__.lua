@@ -1,3 +1,5 @@
+require('__shared/Utils/KeepLists')
+
 ---@class FunBotShared
 ---@overload fun():FunBotShared
 FunBotShared = class('FunBotShared')
