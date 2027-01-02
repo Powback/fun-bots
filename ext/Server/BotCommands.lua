@@ -1066,7 +1066,7 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 							-- one of the mesh: there, the bots on their own ways avoid it too
 							if math.max(s_Next.EdgeFrom, s_Next.EdgeTo) <= s_Mesh.MeshPoints then s_Mesh = m_NavZones:GetMesh() end
 							m_NavZones:BlockEdge(s_Mesh, s_Next.EdgeFrom, s_Next.EdgeTo)
-							if g_NavDynamic ~= nil then g_NavDynamic:ReportStuck(s_Next.EdgeFrom, s_Next.EdgeTo) end
+							if g_NavDynamic ~= nil then g_NavDynamic:ReportStuck(s_Mesh, s_Next.EdgeFrom, s_Next.EdgeTo) end
 						end
 					end
 					l_Entry.Reroutes = (l_Entry.Reroutes or 0) + 1

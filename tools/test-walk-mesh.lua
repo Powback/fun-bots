@@ -98,6 +98,37 @@ assert(nz:EdgeBetween(walk, a, b).Penalty > 0 and road(), 'a foot path given up:
 assert(nz:AddEdge(mesh, 4, 7, 3.0, {}) and nz:EdgeBetween(routes:WalkMesh(), 4, 7) ~= nil, 'a new connection of the mesh')
 assert(routes:WalkMesh() == walk, 'the same table, penalties on the paths kept')
 assert(nz:EdgeBetween(walk, a, b).Penalty > 0)
+
+-- a wall across a foot path: a bot stuck there has it probed, it is closed, and opened once the wall is gone
+local walls, rays, now, learned = true, 0, 100, 0
+package.preload['__shared/Utilities'] = function() return { GetTime = function() return now end } end
+RayCastFlags.DontCheckPhantoms = 8
+UpdatePass = { UpdatePass_PostFrame = 1 }
+SQL = { Open = function() learned = learned + 1; return false end }
+local plain = Vec3
+Vec3 = function(x, y, z)
+	return setmetatable(plain(x, y, z), { __add = function(p, q) return Vec3(p.x + q.x, p.y + q.y, p.z + q.z) end })
+end
+RaycastManager = { CollisionRaycast = function(_, from, to)
+	rays = rays + 1
+	return walls and { { position = Vec3((from.x + to.x) / 2, from.y, (from.z + to.z) / 2) } } or {}
+end }
+for i = 1, #walk.Points do local p = walk.Points[i]; p.Position = Vec3(p.X, p.Y, p.Z) end
+package.loaded['NavRoutes'] = routes
+local dynamic = dofile(HERE .. '/ext/Server/NavDynamic.lua')
+nz:Unblock(walk, a, b)
+for _, pair in ipairs({ { a, b }, { b, a } }) do
+	local corners = nz:EdgeBetween(walk, pair[1], pair[2]).Corners
+	for i = 1, #corners do corners[i] = Vec3(corners[i].x, corners[i].y, corners[i].z) end
+end
+assert(not road(), 'the foot path is open')
+dynamic:ReportStuck(walk, a, b)
+dynamic:OnEngineUpdate(0)
+assert(rays > 0 and nz:EdgeBetween(walk, a, b).Removed and road(), 'closed at the first stuck bot: the road')
+walls, now = false, now + 30
+dynamic:OnEngineUpdate(0)
+assert(not nz:EdgeBetween(walk, a, b).Removed and not road(), 'the wall is gone: open again')
+assert(learned == 0, 'only connections of the mesh are kept for the next round')
 -- other waypoints: built anew
 nz:_LinkJunctions()
 assert(routes:WalkMesh() ~= walk)

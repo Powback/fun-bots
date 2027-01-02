@@ -4,6 +4,8 @@ NavDynamic = class('NavDynamic')
 
 ---@type NavZones
 local m_NavZones = require('NavZones')
+---@type NavRoutes
+local m_NavRoutes = require('NavRoutes')
 ---@type Logger
 local m_Logger = Logger('NavDynamic', Debug.Server.PATH)
 ---@type Utilities
@@ -29,7 +31,7 @@ local HIT_MARGIN = 0.6        -- metres from either end a hit must lie to count 
 function NavDynamic:__init()
 	self.m_Queue = {}       -- { Mesh, A, B, Kind, Entry } to probe
 	self.m_Queued = {}      -- "A-B" -> true
-	self.m_Removed = {}     -- "A-B" -> { A, B, At }
+	self.m_Removed = {}     -- "A-B" -> { Mesh, A, B, At }
 	self.m_Latent = {}      -- from the mesh: { a, b, length, corners (Vec3[]), At }
 	self.m_LatentIndex = 1
 	self.m_NextTick = 0.0
@@ -101,7 +103,7 @@ function NavDynamic:_LoadLearned()
 					m_NavZones:BlockEdge(s_Mesh, s_A, s_B)
 					s_Guard = s_Guard + 1
 				end
-				self.m_Removed[_Key(s_A, s_B)] = { A = s_A, B = s_B, At = 0.0 }
+				self.m_Removed[_Key(s_A, s_B)] = { Mesh = s_Mesh, A = s_A, B = s_B, At = 0.0 }
 				s_Count = s_Count + 1
 			end
 		end
@@ -123,11 +125,18 @@ function NavDynamic:_Learn(p_A, p_B, p_Blocked)
 	SQL:Close()
 end
 
+---Whether the mesh is the one of this level, or that one with the paths (NavRoutes:WalkMesh, for ordered ways). Their
+---connections can share one list: the points of the paths have numbers of their own.
+local function _IsCurrent(p_Mesh)
+	return p_Mesh == m_NavZones:GetMesh() or p_Mesh == m_NavRoutes:WalkMesh()
+end
+
 ---A bot got stuck on the connection A-B: probe it now.
+---@param p_Mesh NavZone the mesh the connection is in
 ---@param p_A integer
 ---@param p_B integer
-function NavDynamic:ReportStuck(p_A, p_B)
-	local s_Mesh = m_NavZones:GetMesh()
+function NavDynamic:ReportStuck(p_Mesh, p_A, p_B)
+	local s_Mesh = p_Mesh
 	if s_Mesh == nil or s_Mesh.Points[p_A] == nil or s_Mesh.Points[p_B] == nil then return end
 	local s_Key = _Key(p_A, p_B)
 	if self.m_Queued[s_Key] then return end
@@ -187,19 +196,19 @@ function NavDynamic:_Probe(p_Job, p_Now)
 			s_Guard = s_Guard + 1
 		end
 		self.m_Confirmed = self.m_Confirmed + 1
-		self.m_Removed[s_Key] = { A = p_Job.A, B = p_Job.B, At = p_Now }
-		if p_Job.Kind == 'stuck' then self:_Learn(p_Job.A, p_Job.B, true) end
+		self.m_Removed[s_Key] = { Mesh = s_Mesh, A = p_Job.A, B = p_Job.B, At = p_Now }
+		if p_Job.Kind == 'stuck' and s_Mesh == m_NavZones:GetMesh() then self:_Learn(p_Job.A, p_Job.B, true) end
 		m_Logger:Write('connection ' .. p_Job.A .. '-' .. p_Job.B .. ' blocked by geometry' .. (s_Edge.Removed and ', removed' or ', kept (only way)'))
 	elseif p_Job.Kind == 'stuck' then
 		-- nothing at chest height, yet a bot got stuck on it (a low prop, a crowd): the squad leader AI already
 		-- gave the connection up for this session; keep it on the recheck list so it comes back when clear
 		if s_Edge.Removed and self.m_Removed[s_Key] == nil then
-			self.m_Removed[s_Key] = { A = p_Job.A, B = p_Job.B, At = p_Now }
+			self.m_Removed[s_Key] = { Mesh = s_Mesh, A = p_Job.A, B = p_Job.B, At = p_Now }
 		end
 	elseif p_Job.Kind == 'recheck' then
 		if m_NavZones:Unblock(s_Mesh, p_Job.A, p_Job.B) then self.m_Restored = self.m_Restored + 1 end
 		self.m_Removed[s_Key] = nil
-		self:_Learn(p_Job.A, p_Job.B, false)
+		if s_Mesh == m_NavZones:GetMesh() then self:_Learn(p_Job.A, p_Job.B, false) end
 	end
 end
 
@@ -212,9 +221,11 @@ function NavDynamic:OnEngineUpdate(p_DeltaTime)
 
 	-- removed connections come up for a recheck
 	for l_Key, l_Removed in pairs(self.m_Removed) do
-		if s_Now - l_Removed.At > RECHECK and not self.m_Queued[l_Key] then
+		if not _IsCurrent(l_Removed.Mesh) then
+			self.m_Removed[l_Key] = nil
+		elseif s_Now - l_Removed.At > RECHECK and not self.m_Queued[l_Key] then
 			self.m_Queued[l_Key] = true
-			self.m_Queue[#self.m_Queue + 1] = { Mesh = s_Mesh, A = l_Removed.A, B = l_Removed.B, Kind = 'recheck' }
+			self.m_Queue[#self.m_Queue + 1] = { Mesh = l_Removed.Mesh, A = l_Removed.A, B = l_Removed.B, Kind = 'recheck' }
 			l_Removed.At = s_Now
 		end
 	end
@@ -235,7 +246,7 @@ function NavDynamic:OnEngineUpdate(p_DeltaTime)
 		local s_Job = table.remove(self.m_Queue, 1)
 		if s_Job == nil then break end
 		if s_Job.Kind ~= 'latent' then self.m_Queued[_Key(s_Job.A, s_Job.B)] = nil end
-		if s_Job.Mesh == s_Mesh then self:_Probe(s_Job, s_Now) end
+		if _IsCurrent(s_Job.Mesh) then self:_Probe(s_Job, s_Now) end
 	end
 end
 
