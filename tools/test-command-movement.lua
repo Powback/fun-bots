@@ -32,6 +32,7 @@ for _,name in ipairs({'BotManager','JamFlow','Vehicles','PluginManager','NavRout
 end
 package.loaded.BotManager.GetBots = function() return {} end
 package.loaded.JamFlow = { Costs = function() end, Report = function() end, IsAgainst = function() return false end }
+package.loaded.NavRoutes.WalkMesh = function() mesh.MeshPoints = #mesh.Points return mesh end
 package.loaded.NavRoutes.Danger = function(_, seed, team) return seed == 7 and team == 2 and danger or nil end
 PlayerManager = { GetPlayers = function() return {} end }
 Bot, g_BotCommands = class(), {}

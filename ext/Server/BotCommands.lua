@@ -259,7 +259,7 @@ end
 
 ---p_Flat: p_End came from a 2D map point (see _ClosestInPart).
 local function _Route(p_Bot, p_End, p_Flat)
-	local s_Mesh = m_NavZones:GetMesh()
+	local s_Mesh = m_NavRoutes:WalkMesh()
 	if s_Mesh == nil or #s_Mesh.Points == 0 then return nil, 'no nav-mesh on this level' end
 	-- Where the bot gets onto the mesh. The single closest point can be a little island (a few points in a
 	-- yard), so look at every part with a point within START_RANGE of the bot and take the part that gets
@@ -896,7 +896,7 @@ end
 ---Bots that hold their place in a one-way passage step out of it: a leader who waited at its end for his stragglers kept
 ---the squads behind him in it.
 function BotCommands:_ClearJams(p_Now)
-	local s_Mesh = m_NavZones:GetMesh()
+	local s_Mesh = m_NavRoutes:WalkMesh()
 	if s_Mesh == nil or p_Now - (self.m_FlowAt or -math.huge) < FLOW_CHECK then return end
 	self.m_FlowAt = p_Now
 	if m_JamFlow:Costs(s_Mesh, p_Now) == nil then return end
@@ -1021,7 +1021,7 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 					s_Bot._FollowWayPoints = {} -- hold the spot
 					s_Arrived = s_Arrived + 1
 				elseif s_Next ~= nil and s_Next.EdgeFrom ~= nil and s_Now - (l_Entry.TurnedAt or -math.huge) > STUCK_TIME
-					and m_JamFlow:IsAgainst(m_NavZones:GetMesh(), s_Next, s_Now) then
+					and m_JamFlow:IsAgainst(m_NavRoutes:WalkMesh(), s_Next, s_Now) then
 					-- against the one-way: turn round, or take the other way
 					l_Entry.TurnedAt, l_Entry.AnchorTime = s_Now, s_Now
 					local s_Points = _Route(s_Bot, l_Entry.Target or l_Entry.End, l_Entry.Flat)
@@ -1038,7 +1038,7 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 					and _MateAhead(s_Bot, s_Here, s_Next.Position) then
 					-- the way is free but for others of the team: no penalty on the connection, no way round
 					l_Entry.Crowd = (l_Entry.Crowd or 0) + 1
-					local s_Flow = m_JamFlow:Report(m_NavZones:GetMesh(), s_Next, m_BotManager:GetBots(), s_Now)
+					local s_Flow = m_JamFlow:Report(m_NavRoutes:WalkMesh(), s_Next, m_BotManager:GetBots(), s_Now)
 					if s_Flow ~= nil then
 						m_Logger:Write(string.format('jam at (%.0f, %.0f, %.0f): one-way now, %s', s_Here.x, s_Here.y, s_Here.z, s_Flow))
 					end
@@ -1061,10 +1061,12 @@ function BotCommands:OnBotManagerPreUpdate(p_DeltaTime)
 					-- raycast finds geometry in the way), and route the bot around it. After MAX_REROUTES it
 					-- holds where it got to, and says so.
 					if s_Next ~= nil and s_Next.EdgeFrom ~= nil and s_Next.EdgeTo ~= nil then
-						local s_Mesh = m_NavZones:GetMesh()
+						local s_Mesh = m_NavRoutes:WalkMesh()
 						if s_Mesh ~= nil then
+							-- one of the mesh: there, the bots on their own ways avoid it too
+							if math.max(s_Next.EdgeFrom, s_Next.EdgeTo) <= s_Mesh.MeshPoints then s_Mesh = m_NavZones:GetMesh() end
 							m_NavZones:BlockEdge(s_Mesh, s_Next.EdgeFrom, s_Next.EdgeTo)
-							if g_NavDynamic ~= nil then g_NavDynamic:ReportStuck(s_Next.EdgeFrom, s_Next.EdgeTo) end
+							if g_NavDynamic ~= nil then g_NavDynamic:ReportStuck(s_Mesh, s_Next.EdgeFrom, s_Next.EdgeTo) end
 						end
 					end
 					l_Entry.Reroutes = (l_Entry.Reroutes or 0) + 1

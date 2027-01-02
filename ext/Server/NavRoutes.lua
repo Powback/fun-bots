@@ -27,6 +27,9 @@ local m_Heap = require('__shared/Utils/MinHeap')
 -- Metres added for a link (rather stay on a path), longer links are no way to walk.
 local LINK_COST = 2.0
 local LINK_MAX = 15.0
+-- Metres along a path between two points of the WalkMesh, and the room there (not measured: no narrow passage).
+local WALK_STEP = 10.0
+local PATH_CLEARANCE = 3.0
 -- Metres added for leaving the mesh and coming back to it (waiting bots, corners): the mesh wins a tie.
 local MESH_CROSSING = 10.0
 -- Metres added to an exit a bot didn't get to over the mesh, and to a stretch of a path a bot got stuck on (for all
@@ -370,6 +373,139 @@ function NavRoutes:_Ensure()
 	local s_Shortcuts = self:_DropShortcuts(s_Mesh)
 	m_Logger:Write(#self._Nodes .. ' nodes on the paths, ' .. s_LinkCount .. ' links, ' .. s_Junctions .. ' junctions, '
 		.. s_Shortcuts .. ' shortcuts dropped')
+end
+
+---The mesh and the paths soldiers walk (foot paths, roads: _WalkFactor) in one: the points of the mesh with the same numbers, after them points along the paths.
+---For a way ordered to a position (BotCommands): the mesh covers the objectives and the spawns, on most levels only the
+---paths lead from one to the next. Over the mesh alone a squad walked to the edge of its base and stood there.
+---The bots' own ways (Next, Step) don't use it.
+---@return NavZone|nil nil without a mesh. The same table until the mesh or the waypoints change
+function NavRoutes:WalkMesh()
+	local s_Mesh = m_NavZones:GetMesh()
+	if s_Mesh == nil then
+		self._WalkMesh = nil
+		return nil
+	end
+	if self._WalkMesh == nil or self._WalkVersion ~= m_NavZones:GetVersion() then
+		self._WalkVersion = m_NavZones:GetVersion()
+		self._WalkMesh = self:_BuildWalkMesh(s_Mesh)
+		self._WalkTopology = nil
+	end
+	local s_Walk = self._WalkMesh
+	if self._WalkTopology ~= m_NavZones:GetTopology() then
+		-- Connections of the mesh came or went: the lists anew, the entries are the same (their penalties count for both).
+		self._WalkTopology = m_NavZones:GetTopology()
+		for l_Point = 1, #s_Walk.Points do
+			local s_Own = s_Mesh.Neighbours[l_Point]
+			local s_Paths = s_Walk.PathEdges[l_Point]
+			if s_Own ~= nil and s_Paths ~= nil then
+				s_Walk.Neighbours[l_Point] = table.move(s_Paths, 1, #s_Paths, #s_Own + 1, table.move(s_Own, 1, #s_Own, 1, {}))
+			else
+				s_Walk.Neighbours[l_Point] = s_Own or s_Paths or {}
+			end
+		end
+		m_NavZones:ComputeParts(s_Walk)
+	end
+	return s_Walk
+end
+
+---@param p_Mesh NavZone
+---@return NavZone
+function NavRoutes:_BuildWalkMesh(p_Mesh)
+	local s_Walk = {
+		Name = p_Mesh.Name, Kind = p_Mesh.Kind, Center = p_Mesh.Center, Radius = p_Mesh.Radius,
+		Points = table.move(p_Mesh.Points, 1, #p_Mesh.Points, 1, {}),
+		Neighbours = {}, Part = {}, PartSize = {},
+		PathEdges = {},            -- point -> its connections along the paths
+		MeshPoints = #p_Mesh.Points, -- the points after these are on paths
+		Inside = p_Mesh.Inside, InsideSet = p_Mesh.InsideSet, Junctions = p_Mesh.Junctions, ByWaypoint = p_Mesh.ByWaypoint,
+		Grid = p_Mesh.Grid,
+	}
+	s_Walk.Mesh = s_Walk
+
+	local function _Add(p_From, p_To, p_Cost, p_Corners, p_Jumps)
+		s_Walk.PathEdges[p_From] = s_Walk.PathEdges[p_From] or {}
+		table.insert(s_Walk.PathEdges[p_From], { To = p_To, Cost = p_Cost, Corners = p_Corners, Jumps = p_Jumps, Penalty = 0.0 })
+	end
+	local function _Connect(p_From, p_To, p_Cost, p_Corners, p_Jumps)
+		local s_Back, s_BackJumps, s_Count = {}, {}, #p_Corners
+		for l_Corner = s_Count, 1, -1 do
+			s_Back[#s_Back + 1] = p_Corners[l_Corner]
+			s_BackJumps[#s_Back] = p_Jumps and p_Jumps[l_Corner]
+		end
+		_Add(p_From, p_To, p_Cost, p_Corners, p_Jumps)
+		_Add(p_To, p_From, p_Cost, s_Back, p_Jumps and s_BackJumps)
+	end
+
+	-- The foot paths and the roads, a point at both ends, at links and junctions, and every WALK_STEP.
+	local s_PointOf = {} -- waypoint ID -> point
+	local s_Linked = {}  -- waypoints with links or where links end
+	local s_Walked = {}
+	for l_PathIndex, l_Waypoints in pairs(m_NodeCollection:GetPaths() or {}) do
+		if _WalkFactor(l_Waypoints[1]) ~= nil then
+			s_Walked[l_PathIndex] = l_Waypoints
+			for l_Index = 1, #l_Waypoints do
+				local s_Links = l_Waypoints[l_Index].Data and l_Waypoints[l_Index].Data.Links
+				for l_Link = 1, #(s_Links or {}) do
+					s_Linked[l_Waypoints[l_Index].ID] = true
+					s_Linked[s_Links[l_Link]] = true
+				end
+			end
+		end
+	end
+	for l_PathIndex, l_Waypoints in pairs(s_Walked) do
+		local s_Factor = _WalkFactor(l_Waypoints[1])
+		local s_Last, s_Since, s_Corners, s_Jumps = nil, 0.0, {}, {}
+		for l_Index = 1, #l_Waypoints do
+			local l_Waypoint = l_Waypoints[l_Index]
+			if l_Index > 1 then s_Since = s_Since + l_Waypoints[l_Index - 1].Position:Distance(l_Waypoint.Position) end
+			if l_Index == 1 or l_Index == #l_Waypoints or s_Since >= WALK_STEP or s_Linked[l_Waypoint.ID]
+				or m_NavZones:GetJunctionIn(p_Mesh, l_Waypoint) ~= nil then
+				local s_Position = l_Waypoint.Position
+				local s_Point = #s_Walk.Points + 1
+				s_Walk.Points[s_Point] = { Index = s_Point, Position = s_Position, X = s_Position.x, Y = s_Position.y, Z = s_Position.z,
+					Clearance = PATH_CLEARANCE, Cover = 0, CoverLow = 0, CoverHigh = 0,
+					Flags = l_Waypoint.ExtraMode == 1 and NavZoneFlags.Jump or 0 }
+				s_PointOf[l_Waypoint.ID] = s_Point
+				if s_Last ~= nil then _Connect(s_Last, s_Point, s_Since * s_Factor, s_Corners, s_Jumps) end
+				s_Last, s_Since, s_Corners, s_Jumps = s_Point, 0.0, {}, {}
+			else
+				s_Corners[#s_Corners + 1] = l_Waypoint.Position
+				s_Jumps[#s_Corners] = l_Waypoint.ExtraMode == 1 or nil
+			end
+		end
+		if m_NodeCollection:Loops(l_PathIndex) and #l_Waypoints > 2 then
+			local s_First, s_End = l_Waypoints[1], l_Waypoints[#l_Waypoints]
+			_Connect(s_PointOf[s_End.ID], s_PointOf[s_First.ID], s_End.Position:Distance(s_First.Position) * s_Factor, {})
+		end
+	end
+
+	-- From path to path.
+	for _, l_Waypoints in pairs(s_Walked) do
+		for l_Index = 1, #l_Waypoints do
+			local l_Waypoint = l_Waypoints[l_Index]
+			local s_Links = l_Waypoint.Data and l_Waypoint.Data.Links
+			for l_Link = 1, #(s_Links or {}) do
+				local s_Target = m_NodeCollection:Get(s_Links[l_Link])
+				local s_To = s_Target ~= nil and s_PointOf[s_Target.ID] or nil
+				if s_To ~= nil and s_Target.PathIndex ~= l_Waypoint.PathIndex then
+					local s_Distance = l_Waypoint.Position:Distance(s_Target.Position)
+					if s_Distance <= LINK_MAX then _Connect(s_PointOf[l_Waypoint.ID], s_To, s_Distance + LINK_COST, {}) end
+				end
+			end
+		end
+	end
+
+	-- And onto the mesh (the corners of a junction lead from the mesh to the path).
+	for _, l_Junction in ipairs(p_Mesh.Junctions) do
+		local s_To = l_Junction.Waypoint ~= nil and s_PointOf[l_Junction.Waypoint.ID] or nil
+		if s_To ~= nil then
+			_Connect(l_Junction.Point, s_To, l_Junction.Waypoint.Position:Distance(p_Mesh.Points[l_Junction.Point].Position),
+				l_Junction.Corners)
+		end
+	end
+	m_Logger:Write((#s_Walk.Points - s_Walk.MeshPoints) .. ' points on the paths for ordered ways')
+	return s_Walk
 end
 
 ---Without the short stretches of paths between two junctions that the mesh connects about as well (SHORTCUT_*): the
